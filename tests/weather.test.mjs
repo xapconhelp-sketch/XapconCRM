@@ -32,17 +32,38 @@ test('Vercel weather function responds as JSON and awaits the shared middleware'
   assert.equal(malformed.statusCode,400);assert.match(malformed.body.error,/URL/);
 });
 
-test('Vercel weather function completes all provider requests before returning a successful response',async t=>{
-  let calls=0;
-  t.mock.method(globalThis,'fetch',async url=>{
-    calls++;
-    await Promise.resolve();
-    if(String(url).includes('geocoding.geo.census.gov'))return Response.json({result:{addressMatches:[{coordinates:{x:-94,y:36},addressComponents:{city:'Test',state:'AR'}}]}});
-    if(String(url).includes('/points/'))return Response.json({properties:{forecastHourly:'https://api.weather.gov/gridpoints/TEST/1,1/forecast/hourly'}});
-    return Response.json({properties:{periods:[{temperature:72,temperatureUnit:'F',shortForecast:'Sunny',isDaytime:true}]}});
+test('Vercel weather function awaits geocoding and current conditions in development', async t => {
+  const previous = { NODE_ENV: process.env.NODE_ENV, WEATHERAPI_API_KEY: process.env.WEATHERAPI_API_KEY };
+  process.env.NODE_ENV = 'development';
+  delete process.env.WEATHERAPI_API_KEY;
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
-  const res={statusCode:200,headers:{},setHeader(k,v){this.headers[k]=v;},end(value){this.body=JSON.parse(value);}};
-  await handler({method:'GET',url:'/api/contractor-weather?address=Test%20Address%20for%20unit%20test'},res);
-  assert.equal(calls,3);assert.equal(res.statusCode,200);assert.equal(res.body.temperature,72);
-  assert.match(res.headers['Cache-Control'],/private/);
+
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    requests.push(url);
+    await Promise.resolve();
+    if (url.hostname === 'geocoding-api.open-meteo.com' && url.pathname === '/v1/search') {
+      return Response.json({ results: [{ latitude: 36, longitude: -94, name: 'Test', admin1: 'Arkansas' }] });
+    }
+    if (url.hostname === 'api.open-meteo.com' && url.pathname === '/v1/forecast') {
+      return Response.json({ current: { temperature_2m: 72, weather_code: 0, is_day: 1 } });
+    }
+    throw new Error('Unexpected weather test request');
+  });
+
+  const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(value) { this.body = JSON.parse(value); } };
+  await handler({ method: 'GET', url: '/api/contractor-weather?address=123%20Test%20St%2C%20Test%2C%20AR%2072701' }, res);
+  assert.deepEqual(requests.map(url => url.hostname), ['geocoding-api.open-meteo.com', 'api.open-meteo.com']);
+  assert.equal(requests[0].searchParams.get('name'), '72701');
+  assert.equal(requests[1].searchParams.get('latitude'), '36');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.provider, 'Open-Meteo');
+  assert.equal(res.body.temperature, 72);
+  assert.match(res.headers['Cache-Control'], /private/);
 });

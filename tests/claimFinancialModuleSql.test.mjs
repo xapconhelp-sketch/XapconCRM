@@ -38,13 +38,16 @@ test('contractor financial module migration creates scoped tables and accepts ap
     await db.exec(`
       INSERT INTO contractor_claim_payments(claim_id, organization_id, payment_type, payer_type, status, amount, received_date)
       VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'supplement', 'insurance', 'deposited', 350, '2026-09-15');
-      INSERT INTO contractor_claim_supplements(claim_id, organization_id, requested_amount, approved_amount, fee_amount)
-      VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 500, 350, 45);
+      INSERT INTO contractor_claim_supplements(claim_id, organization_id, entry_number, requested_amount, approved_amount, fee_amount)
+      VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 1, 500, 350, 45);
       INSERT INTO contractor_claim_costs(claim_id, organization_id, category, amount, is_return_credit)
       VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Devolución', 45, TRUE);
     `);
     const payments = await db.query('SELECT status FROM contractor_claim_payments');
     assert.equal(payments.rows[0].status, 'deposited');
+    const supplements = await db.query('SELECT entry_number, approved_amount FROM contractor_claim_supplements');
+    assert.equal(supplements.rows[0].entry_number, 1);
+    assert.equal(Number(supplements.rows[0].approved_amount), 350);
     const costs = await db.query('SELECT is_return_credit FROM contractor_claim_costs');
     assert.equal(costs.rows[0].is_return_credit, true);
   } finally {

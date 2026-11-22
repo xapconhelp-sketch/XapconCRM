@@ -17,6 +17,7 @@ const MainDashboard = lazy(() => import("./components/MainDashboard"));
 const ContractorDashboard = lazy(() => import("./components/ContractorDashboard"));
 const LeadsView = lazy(() => import("./components/LeadsView"));
 const EstimatorView = lazy(() => import("./components/EstimatorView"));
+const RetailCustomerProfileView = lazy(() => import("./components/contractor/RetailCustomerProfileView"));
 const AdminDocumentsView = lazy(() => import("./components/AdminDocumentsView"));
 const ProductionView = lazy(() => import("./components/ProductionView"));
 const InsuranceDirectoryView = lazy(() => import("./components/InsuranceDirectoryView"));
@@ -77,7 +78,8 @@ function normalizeViewForRole(view: ViewType | null, role: AppRole): ViewType {
   if (role === "contractor" && view === ViewType.MEMBERSHIP_ACCESS) return ViewType.DASHBOARD;
   if (role === "contractor" && view === ViewType.DOCUMENTS) return ViewType.DASHBOARD;
   if (role === "admin" && view === ViewType.CLAIMS) return ViewType.DASHBOARD;
-  if (role === "admin" && [ViewType.ANALYTICS, ViewType.ANALYTICS_RETAIL, ViewType.ANALYTICS_SPECIALIZED_INSURANCE, ViewType.ANALYTICS_SPECIALIZED_RETAIL].includes(view)) return ViewType.DASHBOARD;
+  if (role === "admin" && view === ViewType.RETAIL_CUSTOMER_PROFILE) return ViewType.DASHBOARD;
+  if (role === "admin" && [ViewType.ANALYTICS, ViewType.ANALYTICS_SPECIALIZED_INSURANCE].includes(view)) return ViewType.DASHBOARD;
   return view;
 }
 
@@ -158,19 +160,29 @@ export default function App() {
   const [currentView, setCurrentView] = useState<ViewType>(() =>
     parseAppRoute(window.location.pathname).view || ViewType.DASHBOARD
   );
+  const [routeSearch, setRouteSearch] = useState(() => window.location.search);
   dataContext.current = `${session?.user.id || ""}:${activeOrganization?.id || ""}:${userRole}:${currentView}`;
-  const navigateToView = (requestedView: ViewType, organizationId: string | null | undefined = activeOrganization?.id) => {
+  const navigateToView = (requestedView: ViewType, organizationId: string | null | undefined = activeOrganization?.id, query?: URLSearchParams) => {
     const nextView = normalizeViewForRole(requestedView, userRole);
     const nextPath = buildAppPath(nextView, userRole, organizationId);
-    if (window.location.pathname !== nextPath) window.history.pushState({ xapconApp: true }, "", nextPath);
+    const search = query?.toString();
+    const nextUrl = search ? `${nextPath}?${search}` : nextPath;
+    if (window.location.pathname + window.location.search !== nextUrl) window.history.pushState({ xapconApp: true }, "", nextUrl);
+    setRouteSearch(window.location.search);
     setCurrentView(nextView);
   };
+  const retailRoute = new URLSearchParams(routeSearch);
+  const estimateToEdit = retailRoute.get("cotizacion") || undefined;
+  const financeProfile = retailRoute.get("finanzas") || undefined;
 
   const handleSetCompanyFilter = (val: string) => {
     const org = val === "Todas" ? null : organizations.find(o => o.id === val) || null;
     setActiveOrganization(org);
     const nextPath = buildAppPath(currentView, userRole, org?.id);
-    if (window.location.pathname !== nextPath) window.history.pushState({ xapconApp: true }, "", nextPath);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({ xapconApp: true }, "", nextPath);
+      setRouteSearch("");
+    }
   };
 
   // Rehidratar la organización indicada en la URL y corregir rutas que no
@@ -183,6 +195,7 @@ export default function App() {
     if (route.role && route.role !== userRole) {
       const path = buildAppPath(ViewType.DASHBOARD, userRole, activeOrganization?.id);
       window.history.replaceState({ xapconApp: true }, "", path);
+      setRouteSearch("");
       setCurrentView(ViewType.DASHBOARD);
       return;
     }
@@ -199,7 +212,10 @@ export default function App() {
       ? organizations.find((organization) => organization.id === route.organizationId)?.id || activeOrganization?.id
       : activeOrganization?.id;
     const normalizedPath = buildAppPath(routeView, userRole, orgId);
-    if (window.location.pathname !== normalizedPath) window.history.replaceState({ xapconApp: true }, "", normalizedPath);
+    if (window.location.pathname !== normalizedPath) {
+      window.history.replaceState({ xapconApp: true }, "", normalizedPath);
+      setRouteSearch("");
+    }
   }, [session?.user.id, profile?.id, loading, organizations, activeOrganization, userRole, currentView, setActiveOrganization]);
 
   useEffect(() => {
@@ -207,11 +223,13 @@ export default function App() {
       const route = parseAppRoute(window.location.pathname);
       if (route.role && route.role !== userRole) {
         window.history.replaceState({ xapconApp: true }, "", buildAppPath(ViewType.DASHBOARD, userRole, activeOrganization?.id));
+        setRouteSearch("");
         setCurrentView(ViewType.DASHBOARD);
         return;
       }
 
       const nextView = normalizeViewForRole(route.view, userRole);
+      setRouteSearch(window.location.search);
       setCurrentView(nextView);
       if (route.role === userRole && route.hasOrganizationSegment) {
         const organization = organizations.find((item) => item.id === route.organizationId) || null;
@@ -304,6 +322,8 @@ export default function App() {
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [estimatePrivacyError, setEstimatePrivacyError] = useState("");
   const [leadDataContext, setLeadDataContext] = useState("");
+  const retailWriteVersion = useRef(0);
+  const retailWrites = useRef(new Map<string, { estimate?: number; timeline?: number; deleted?: number }>());
   const [leadLoadError, setLeadLoadError] = useState("");
 
   useEffect(() => {
@@ -323,10 +343,11 @@ export default function App() {
     if (!session || !profile) return;
     const context = dataContext.current;
     const readRevision = stageRevision.current;
+    const retailReadVersion = retailWriteVersion.current;
 
     let query = supabase
       .from('leads')
-      .select(leadSummarySelect(currentView === ViewType.CLAIMS))
+      .select(leadSummarySelect(currentView === ViewType.CLAIMS || currentView === ViewType.RETAIL_CUSTOMER_PROFILE))
       .order('created_at', { ascending: false }).order('id');
 
     if (userRole === 'contractor') {
@@ -482,7 +503,23 @@ export default function App() {
       if (context !== dataContext.current) return;
       setLeadLoadError("");
       setLeadDataContext(context);
-      setLeads(prev => preserveCaseDocuments(prev, normalLeads, caseDocumentCache.current));
+      setLeads(prev => {
+        const previous = new Map(prev.map(lead => [lead.id, lead]));
+        const refreshed = normalLeads.filter(lead =>
+          (retailWrites.current.get(lead.id)?.deleted ?? 0) <= retailReadVersion).map(lead => {
+          const current = previous.get(lead.id);
+          const writes = retailWrites.current.get(lead.id);
+          if (!current || !writes) return lead;
+          return {
+            ...lead,
+            ...((writes.estimate ?? 0) > retailReadVersion ? {
+              estimate: current.estimate, name: current.name, address: current.address, phone: current.phone, email: current.email,
+            } : {}),
+            ...((writes.timeline ?? 0) > retailReadVersion ? { timeline: current.timeline } : {}),
+          };
+        });
+        return preserveCaseDocuments(prev, refreshed, caseDocumentCache.current);
+      });
       setInsuranceClaims(prev => {
         const previousById = new Map(prev.map(claim => [claim.id, claim]));
         const refreshedClaims = claims.map(claim => {
@@ -1009,8 +1046,6 @@ export default function App() {
       licenseNumber: string;
       primaryColor: string;
       accentColor: string;
-      retailTaxPercent: string;
-      retailDefaultFee: string;
       logoFile?: File;
     }
   ) => {
@@ -1042,8 +1077,6 @@ export default function App() {
       license_number: branding.licenseNumber.trim() || null,
       brand_primary_color: branding.primaryColor,
       brand_accent_color: branding.accentColor,
-      retail_tax_rate: Number(branding.retailTaxPercent) / 100,
-      retail_default_fee: Number(branding.retailDefaultFee),
       ...(logoUrl ? { logo_url: logoUrl } : {})
     };
 
@@ -1144,9 +1177,17 @@ export default function App() {
       }
     }
 
+    const leadId = crypto.randomUUID();
+    const initialEstimate = newLeadData.estimate && publicEstimate({
+      ...newLeadData.estimate,
+      id: `EST-${leadId.slice(0, 5).toUpperCase()}`,
+      leadId,
+    });
     const { data, error } = await supabase
       .from('leads')
       .insert({
+        id: leadId,
+        estimate: initialEstimate ?? null,
         name: newLeadData.name,
         status: "Nuevo",
         address: newLeadData.address,
@@ -1167,7 +1208,7 @@ export default function App() {
             author: "System Event",
             title: "Lead Creado",
             content: "Creado manualmente en el CRM",
-            timestamp: "Justo ahora"
+            timestamp: new Date().toISOString()
           }
         ],
         tasks: [],
@@ -1183,7 +1224,7 @@ export default function App() {
 
     if (data) {
       await fetchLeads();
-      return;
+      return { id: data.id as string, revision: data.estimate?.retailRevision as string | undefined };
     }
     throw new Error("Supabase no devolvió el lead guardado.");
   };
@@ -1377,39 +1418,77 @@ export default function App() {
 
 
   // Actions: Claims Estimator View (Persisted in Supabase Leads)
-  const handleUpdateLeadEstimate = async (leadId: string, updatedEstimate: Estimate) => {
-    const { error } = await supabase
-      .from('leads')
-      .update({ estimate: userRole === "admin" ? updatedEstimate : publicEstimate(updatedEstimate) })
-      .eq('id', leadId);
-
+  const handleUpdateLeadEstimate = async (leadId: string, expectedRevision: string | null, updatedEstimate: Estimate) => {
+    const organizationId = activeOrganization?.id;
+    if (!session || userRole !== "contractor" || !organizationId ||
+      !leads.some(lead => lead.id === leadId && lead.organizationId === organizationId)) {
+      throw new Error("La cotización no está disponible en esta empresa.");
+    }
+    const context = dataContext.current;
+    const { data, error } = await supabase.rpc('save_xapcon_retail_estimate', {
+      p_lead_id: leadId,
+      p_organization_id: organizationId,
+      p_expected_revision: expectedRevision,
+      p_estimate: publicEstimate(updatedEstimate),
+    });
     if (error) {
-      console.error("Error al guardar estimación:", error.message);
-      alert("Error al guardar estimación: " + error.message);
-      return;
+      if (error.code === "40001" && context === dataContext.current) await fetchLeads();
+      throw new Error(error.code === "PGRST202" ? "Falta habilitar la migración de Estimado Retail en Supabase." : error.message);
     }
 
-    // Actualizar estado local
-    setLeads(prev => prev.map(l => l.id === leadId ? { ...l, estimate: updatedEstimate } : l));
-    setInsuranceClaims(prev => prev.map(l => l.id === leadId ? { ...l, estimate: updatedEstimate } : l));
+    const estimate = publicEstimate(data) as Estimate | null;
+    if (!estimate?.retailDraft || estimate.retailRevision !== updatedEstimate.retailRevision) {
+      throw new Error("Supabase no confirmó que guardó esta versión.");
+    }
+    if (context === dataContext.current) {
+      retailWrites.current.set(leadId, { ...retailWrites.current.get(leadId), estimate: ++retailWriteVersion.current });
+      setLeads(prev => prev.map(lead => lead.id === leadId ? {
+        ...lead, estimate, name: estimate.clientName, address: estimate.address,
+        phone: estimate.clientPhone ?? "", email: estimate.clientEmail ?? "",
+      } : lead));
+    }
+    return estimate;
+  };
+
+  const handleAddRetailNote = async (leadId: string, content: string) => {
+    if (!session || userRole !== "contractor" || !leads.some(lead =>
+      lead.id === leadId && lead.organizationId === activeOrganization?.id)) {
+      throw new Error("El cliente no está disponible en esta empresa.");
+    }
+    const context = dataContext.current;
+    const { data, error } = await supabase.rpc('add_xapcon_timeline_event', {
+      p_lead_id: leadId, p_event: { type: "note", title: "Nota", content },
+    });
+    if (error) throw new Error(error.message);
+    if (context === dataContext.current) {
+      retailWrites.current.set(leadId, { ...retailWrites.current.get(leadId), timeline: ++retailWriteVersion.current });
+      setLeads(prev => prev.map(lead => lead.id === leadId ? { ...lead, timeline: data as TimelineEvent[] } : lead));
+    }
   };
 
   const handleDeleteLead = async (leadId: string) => {
-    const { error } = await supabase
+    const organizationId = activeOrganization?.id;
+    if (!session || userRole !== "contractor" || !organizationId ||
+      !leads.some(lead => lead.id === leadId && lead.organizationId === organizationId)) {
+      throw new Error("El cliente no está disponible en esta empresa.");
+    }
+    const context = dataContext.current;
+    const { data, error } = await supabase
       .from('leads')
       .delete()
-      .eq('id', leadId);
+      .eq('id', leadId)
+      .eq('organization_id', organizationId)
+      .or('is_insurance_claim.eq.false,is_insurance_claim.is.null')
+      .select('id')
+      .maybeSingle();
 
-    if (error) {
-      console.error("Error al eliminar lead/estimación:", error.message);
-      alert("Error al eliminar: " + error.message);
-      return;
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error("No se pudo confirmar la eliminación del cliente.");
+
+    retailWrites.current.set(leadId, { deleted: ++retailWriteVersion.current });
+    if (context === dataContext.current) {
+      setLeads(prev => prev.filter(lead => lead.id !== leadId));
     }
-
-    setLeads(prev => prev.filter(l => l.id !== leadId));
-    setInsuranceClaims(prev => prev.filter(c => c.id !== leadId));
-
-    if (selectedInsuranceClaimId === leadId) setSelectedInsuranceClaimId("");
   };
 
   const handleUpdateLead = async (leadId: string, updatedFields: Partial<Lead>) => {
@@ -2032,16 +2111,34 @@ export default function App() {
           {currentView === ViewType.CLAIMS && userRole === "contractor" && leadDataContext !== dataContext.current && <p role="status" className="p-6 text-sm text-slate-500">{leadLoadError ? "Los presupuestos no están disponibles." : "Cargando presupuestos…"}</p>}
           {currentView === ViewType.CLAIMS && userRole === "contractor" && leadDataContext === dataContext.current && (
             <EstimatorView
+              key={estimateToEdit ?? "retail-estimator"}
               leads={leads}
+              editLeadId={estimateToEdit}
+              onReturnToProfile={estimateToEdit ? () => {
+                if (parseAppRoute(window.location.pathname).view !== ViewType.CLAIMS ||
+                  new URLSearchParams(window.location.search).get("cotizacion") !== estimateToEdit ||
+                  parseAppRoute(window.location.pathname).organizationId !== activeOrganization?.id) return;
+                navigateToView(ViewType.RETAIL_CUSTOMER_PROFILE, activeOrganization?.id, new URLSearchParams({ finanzas: estimateToEdit }));
+              } : undefined}
               onUpdateLeadEstimate={handleUpdateLeadEstimate}
               onAddLead={handleAddLead}
               onDeleteLead={handleDeleteLead}
             />
           )}
 
-          {userRole === "contractor" && [ViewType.ANALYTICS, ViewType.ANALYTICS_RETAIL, ViewType.ANALYTICS_SPECIALIZED_INSURANCE, ViewType.ANALYTICS_SPECIALIZED_RETAIL].includes(currentView) && (
+          {currentView === ViewType.RETAIL_CUSTOMER_PROFILE && userRole === "contractor" && leadDataContext !== dataContext.current && <p role="status" className="p-6 text-sm text-slate-500">{leadLoadError ? "Los clientes no están disponibles." : "Cargando clientes…"}</p>}
+          {currentView === ViewType.RETAIL_CUSTOMER_PROFILE && userRole === "contractor" && leadDataContext === dataContext.current && (
+            <RetailCustomerProfileView key={financeProfile ?? "retail-profiles"} leads={leads}
+              initialFinanceLeadId={financeProfile}
+              onBackToList={financeProfile ? () => navigateToView(ViewType.RETAIL_CUSTOMER_PROFILE) : undefined}
+              onEditEstimate={leadId => navigateToView(ViewType.CLAIMS, activeOrganization?.id, new URLSearchParams({ cotizacion: leadId }))}
+              onDeleteClient={handleDeleteLead}
+              onAddNote={handleAddRetailNote} />
+          )}
+
+          {userRole === "contractor" && [ViewType.ANALYTICS, ViewType.ANALYTICS_SPECIALIZED_INSURANCE].includes(currentView) && (
             <ContractorAnalyticsView claims={filteredInsuranceClaims} organizationId={activeOrganization?.id || ""}
-              currentView={currentView as ViewType.ANALYTICS | ViewType.ANALYTICS_RETAIL | ViewType.ANALYTICS_SPECIALIZED_INSURANCE | ViewType.ANALYTICS_SPECIALIZED_RETAIL} onViewChange={(view) => navigateToView(view)} />
+              currentView={currentView as ViewType.ANALYTICS | ViewType.ANALYTICS_SPECIALIZED_INSURANCE} />
           )}
 
           {currentView === ViewType.PRODUCTION && (

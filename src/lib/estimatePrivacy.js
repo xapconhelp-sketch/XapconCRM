@@ -1,8 +1,8 @@
 export const publicEstimateFields = [
   'id', 'leadId', 'clientName', 'address', 'clientPhone', 'clientEmail', 'status',
-  'items', 'subtotalMaterials', 'subtotalLabor', 'subtotalFees', 'baseFee',
+  'items', 'trades', 'subtotalMaterials', 'subtotalLabor', 'subtotalFees', 'baseFee',
   'subtotalGross', 'taxRate', 'taxAmount', 'total', 'termsAndCommitment',
-  'warrantyType', 'warrantyTypes',
+  'warrantyType', 'warrantyTypes', 'retailDraft', 'retailRevision', 'projectCharges',
 ];
 
 export function publicEstimate(estimate) {

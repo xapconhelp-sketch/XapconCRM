@@ -32,8 +32,6 @@ interface BrandingForm {
   licenseNumber: string;
   primaryColor: string;
   accentColor: string;
-  retailTaxPercent: string;
-  retailDefaultFee: string;
   logoFile?: File;
 }
 
@@ -100,8 +98,6 @@ export default function SettingsView({
     licenseNumber: activeOrganization?.license_number || "",
     primaryColor: activeOrganization?.brand_primary_color || "#102A46",
     accentColor: activeOrganization?.brand_accent_color || "#8C6A22",
-    retailTaxPercent: String(Number(activeOrganization?.retail_tax_rate ?? 0.0825) * 100),
-    retailDefaultFee: String(activeOrganization?.retail_default_fee ?? 0)
   }));
   const [savingBranding, setSavingBranding] = useState(false);
   const [brandingMessage, setBrandingMessage] = useState("");
@@ -122,8 +118,6 @@ export default function SettingsView({
       licenseNumber: activeOrganization?.license_number || "",
       primaryColor: activeOrganization?.brand_primary_color || "#102A46",
       accentColor: activeOrganization?.brand_accent_color || "#8C6A22",
-      retailTaxPercent: String(Number(activeOrganization?.retail_tax_rate ?? 0.0825) * 100),
-      retailDefaultFee: String(activeOrganization?.retail_default_fee ?? 0)
     });
     setBrandingMessage("");
   }, [activeOrganization?.id]);
@@ -202,10 +196,6 @@ export default function SettingsView({
   const handleSaveBranding = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!activeOrganization || !canEditCompany || !onUpdateOrganizationBranding) return;
-    if (branding.retailTaxPercent.trim() === '' || branding.retailDefaultFee.trim() === '' || !Number.isFinite(Number(branding.retailTaxPercent)) || Number(branding.retailTaxPercent) < 0 || Number(branding.retailTaxPercent) > 100 || !Number.isFinite(Number(branding.retailDefaultFee)) || Number(branding.retailDefaultFee) < 0) {
-      setBrandingMessage('No se pudo guardar: revisa el impuesto y las tasas retail.');
-      return;
-    }
     setSavingBranding(true);
     setBrandingMessage("");
     const success = await onUpdateOrganizationBranding(activeOrganization.id, branding);
@@ -350,14 +340,6 @@ export default function SettingsView({
                     <Field label="Número de registro"><RoleInput value={branding.registrationNumber} onChange={event => updateBranding("registrationNumber", event.target.value)} className={inputClass} /></Field>
                     <div><span className={labelClass}>Colores de marca</span><div className="mt-1.5 grid grid-cols-2 gap-3">{([['primaryColor', 'Principal'], ['accentColor', 'Acento']] as const).map(([key, title]) => <label key={key} className="flex items-center gap-2 rounded-xl border border-[#DCE4EB] px-3 py-2"><RoleInput aria-label={`Color ${title.toLowerCase()}`} type="color" value={branding[key]} onChange={event => updateBranding(key, event.target.value)} className="h-8 w-9 cursor-pointer border-0 bg-transparent p-0" /><span><span className="block text-[10px] font-semibold text-[#596D80]">{title}</span><span className="font-mono text-[11px] font-bold text-[#102A46]">{branding[key].toUpperCase()}</span></span></label>)}</div></div>
                   </div>
-                  <fieldset className="rounded-xl border border-[#DCE4EB] p-4 space-y-3">
-                    <legend className="px-2 text-xs font-bold text-[#102A46]">Valores predeterminados del estimador retail</legend>
-                    <div className="grid gap-5 sm:grid-cols-2">
-                      <Field label="Impuesto (%)"><RoleInput required type="number" min="0" max="100" step="0.01" value={branding.retailTaxPercent} onChange={event => updateBranding('retailTaxPercent', event.target.value)} className={inputClass} /></Field>
-                      <Field label="Permisos y tasas (USD)"><RoleInput required type="number" min="0" step="0.01" value={branding.retailDefaultFee} onChange={event => updateBranding('retailDefaultFee', event.target.value)} className={inputClass} /></Field>
-                    </div>
-                    <p className="text-xs font-normal normal-case tracking-normal text-[#596D80]">Se aplican a nuevas cotizaciones. Las cotizaciones guardadas conservan sus valores.</p>
-                  </fieldset>
                   <div className="flex flex-col gap-4 rounded-2xl border border-dashed border-[#DCE4EB] bg-[#F8FAFB] p-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex min-w-0 items-center gap-4">
                       <div className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E2E8EC] bg-white p-2">{branding.logoFile ? <span className="px-2 text-center text-[10px] font-semibold text-[#102A46]">{branding.logoFile.name}</span> : activeOrganization.logo_url ? <img src={activeOrganization.logo_url} alt="Logo actual de la empresa" className="max-h-full max-w-full object-contain" /> : <span className="text-[10px] font-semibold text-[#5C6D7D]">Sin logo</span>}</div>

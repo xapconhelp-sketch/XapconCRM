@@ -28,8 +28,8 @@ RETURNS JSONB LANGUAGE sql IMMUTABLE SET search_path = public AS $$
   SELECT CASE WHEN jsonb_typeof(p_estimate) = 'object' THEN coalesce((
     SELECT jsonb_object_agg(key, value) FROM jsonb_each(p_estimate)
     WHERE key = ANY(ARRAY['id','leadId','clientName','address','clientPhone','clientEmail','status',
-      'items','subtotalMaterials','subtotalLabor','subtotalFees','baseFee','subtotalGross','taxRate',
-      'taxAmount','total','termsAndCommitment','warrantyType','warrantyTypes'])
+      'items','trades','subtotalMaterials','subtotalLabor','subtotalFees','baseFee','subtotalGross','taxRate',
+      'taxAmount','total','termsAndCommitment','warrantyType','warrantyTypes','retailDraft','retailRevision','projectCharges'])
   ), '{}'::jsonb) ELSE NULL END;
 $$;
 

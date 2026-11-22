@@ -11,12 +11,15 @@ import {
 
 interface MaterialsCatalogModalProps {
   onClose: () => void;
+  materials?: MaterialItem[];
+  tradeLabel?: string;
+  onSelect?: (item: MaterialItem) => void;
 }
 
-export default function MaterialsCatalogModal({ onClose }: MaterialsCatalogModalProps) {
+export default function MaterialsCatalogModal({
+  onClose, materials = globalMaterials as MaterialItem[], tradeLabel, onSelect,
+}: MaterialsCatalogModalProps) {
   const [searchTerm, setSearchTerm] = useState("");
-
-  const materials = globalMaterials as MaterialItem[];
 
   // Filter materials based on search term
   const filteredMaterials = materials.filter(m => 
@@ -32,9 +35,9 @@ export default function MaterialsCatalogModal({ onClose }: MaterialsCatalogModal
           <div>
             <h2 className="text-sm font-bold text-[#102A46] flex items-center gap-2">
               <FileSpreadsheet className="w-5 h-5 text-[#664A14]" />
-              Lista de Precios de Referencia (Materiales & Mano de Obra)
+              {tradeLabel ? `Catálogo de ${tradeLabel}` : "Precios de referencia de materiales y mano de obra"}
             </h2>
-            <p className="text-[10px] text-[#566A7E] font-medium mt-0.5">Catálogo global actualizado mensualmente por el administrador de la plataforma.</p>
+            {onSelect && <p className="mt-0.5 text-xs text-slate-600">Selecciona una partida para completar sus datos en la cotización.</p>}
           </div>
           <button 
             onClick={onClose} 
@@ -78,6 +81,7 @@ export default function MaterialsCatalogModal({ onClose }: MaterialsCatalogModal
                     <th className="py-2.5 px-4 text-center">Categoría</th>
                     <th className="py-2.5 px-4 text-center">Unidad</th>
                     <th className="py-2.5 px-4 text-right rounded-tr-lg">Precio Unitario</th>
+                    {onSelect && <th scope="col" className="px-4 py-2.5"><span className="sr-only">Seleccionar partida</span></th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6ECF1] text-xs">
@@ -104,11 +108,15 @@ export default function MaterialsCatalogModal({ onClose }: MaterialsCatalogModal
                         <td className="py-3 px-4 text-right font-mono font-bold text-[#102A46]">
                           ${item.unitPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </td>
+                        {onSelect && <td className="px-4 py-3 text-right">
+                          <button type="button" aria-label={`Usar ${item.description}`} onClick={() => onSelect(item)}
+                            className="rounded-md border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-800 hover:bg-slate-100">Usar</button>
+                        </td>}
                       </tr>
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={4} className="py-12 text-center text-gray-400 font-medium">
+                      <td colSpan={onSelect ? 5 : 4} className="py-12 text-center text-gray-400 font-medium">
                         No se encontraron materiales que coincidan con la búsqueda.
                       </td>
                     </tr>

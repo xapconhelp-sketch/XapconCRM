@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, BadgeDollarSign, FileCheck2, ReceiptText, Store, UsersRound, Wallet, TrendingUp } from "lucide-react";
+import { ArrowDownToLine, BadgeDollarSign, FileCheck2, ReceiptText, UsersRound, Wallet, TrendingUp } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { ViewType, type Lead } from "../../types";
 import { supabase } from "../../lib/supabase";
@@ -8,19 +8,10 @@ import { queryAll } from "../../lib/queryAll.js";
 type ClaimTotals = { rcv: number; retail: number; approved: number; collected: number };
 type PeriodEntry = { kind: "income" | "expense" | "improvement" | "supplement"; amount: number; date: string };
 type PeriodFilter = "week" | "month";
-type AnalyticsView = ViewType.ANALYTICS | ViewType.ANALYTICS_RETAIL | ViewType.ANALYTICS_SPECIALIZED_INSURANCE | ViewType.ANALYTICS_SPECIALIZED_RETAIL;
+type AnalyticsView = ViewType.ANALYTICS | ViewType.ANALYTICS_SPECIALIZED_INSURANCE;
 
 const numberFormat = new Intl.NumberFormat("es-CO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const currency = (value: number) => `$${numberFormat.format(value || 0)}`;
-const generalTabs: Array<{ view: AnalyticsView; label: string }> = [
-  { view: ViewType.ANALYTICS, label: "Aseguranzas" },
-  { view: ViewType.ANALYTICS_RETAIL, label: "Retail" },
-];
-const specializedTabs: Array<{ view: AnalyticsView; label: string }> = [
-  { view: ViewType.ANALYTICS_SPECIALIZED_INSURANCE, label: "Aseguranzas" },
-  { view: ViewType.ANALYTICS_SPECIALIZED_RETAIL, label: "Retail" },
-];
-
 function parseDate(value?: string | null) {
   if (!value) return Number.NaN;
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -134,11 +125,10 @@ function CasesStatusChart({ counts, periodLabel }: { counts: ReturnType<typeof s
   </section>;
 }
 
-export default function ContractorAnalyticsView({ claims, organizationId, currentView, onViewChange }: {
+export default function ContractorAnalyticsView({ claims, organizationId, currentView }: {
   claims: Lead[];
   organizationId: string;
   currentView: AnalyticsView;
-  onViewChange: (view: ViewType) => void;
 }) {
   const [totals, setTotals] = useState<Record<string, ClaimTotals>>({});
   const [periodEntries, setPeriodEntries] = useState<PeriodEntry[]>([]);
@@ -225,10 +215,8 @@ export default function ContractorAnalyticsView({ claims, organizationId, curren
   const periodExpenses = filteredEntries.filter((entry) => entry.kind === "expense").reduce((sum, entry) => sum + entry.amount, 0);
   const periodImprovements = filteredEntries.filter((entry) => entry.kind === "improvement").reduce((sum, entry) => sum + entry.amount, 0);
 
-  const isSpecializedView = currentView === ViewType.ANALYTICS_SPECIALIZED_INSURANCE || currentView === ViewType.ANALYTICS_SPECIALIZED_RETAIL;
-  const isInsuranceView = currentView === ViewType.ANALYTICS || currentView === ViewType.ANALYTICS_SPECIALIZED_INSURANCE;
-  const sectionTitle = `${isSpecializedView ? "Especializada" : "General"} · ${isInsuranceView ? "Aseguranzas" : "Retail"}`;
-  const analyticsTabs = isSpecializedView ? specializedTabs : generalTabs;
+  const isSpecializedView = currentView === ViewType.ANALYTICS_SPECIALIZED_INSURANCE;
+  const sectionTitle = `${isSpecializedView ? "Especializada" : "General"} · Aseguranzas`;
   const coreKpis: Array<{ label: string; value: string; detail: string; icon: LucideIcon }> = [
     { label: "Valor de proyectos", value: currency(projectsValue), detail: "Proyectos creados en el periodo", icon: BadgeDollarSign },
     { label: "Saldo por cobrar", value: currency(projectReceivable), detail: "Saldo de los proyectos del periodo", icon: FileCheck2 },
@@ -244,24 +232,15 @@ export default function ContractorAnalyticsView({ claims, organizationId, curren
   return <section className="mx-auto min-h-0 w-full max-w-[1500px] flex-1 space-y-5 overflow-y-auto p-4 sm:p-6" aria-label={`Analítica de contratista · ${sectionTitle}`}>
     <header className="overflow-hidden rounded-2xl bg-black text-white">
       <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3 sm:px-7">
-        <div><h1 className="text-xl font-bold">Analítica</h1><p className="mt-0.5 text-xs text-slate-300">{sectionTitle}</p></div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div role="tablist" aria-label="Tipo de analítica" className="inline-flex rounded-lg border border-white/15 bg-white/5 p-1">
-            {analyticsTabs.map(({ view, label }) => <button
-              key={view}
-              type="button"
-              role="tab"
-              aria-selected={currentView === view}
-              onClick={() => onViewChange(view)}
-              className={`min-h-9 rounded-md px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${currentView === view ? "bg-white text-[#102A46] shadow-sm" : "text-slate-200 hover:bg-white/10 hover:text-white"}`}
-            >{label}</button>)}
-          </div>
-          {!isSpecializedView && isInsuranceView && <span className="rounded-full border border-white/20 px-3 py-1.5 text-xs text-slate-200">{claims.length} {claims.length === 1 ? "reclamo" : "reclamos"} de seguro</span>}
+        <div>
+          <h1 className="text-xl font-bold">Analítica</h1>
+          {isSpecializedView && <p className="mt-0.5 text-xs text-slate-300">{sectionTitle}</p>}
         </div>
+        {!isSpecializedView && <span className="rounded-full border border-white/20 px-3 py-1.5 text-xs text-slate-200">{claims.length} {claims.length === 1 ? "reclamo" : "reclamos"} de seguro</span>}
       </div>
     </header>
 
-    {!isSpecializedView && (isInsuranceView ? <div className="space-y-4">
+    {!isSpecializedView && <div className="space-y-4">
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
         <div><p className="text-xs font-semibold text-[#102A46]">Periodo de análisis</p><p className="mt-0.5 text-base font-bold leading-6 text-slate-500">{range.label}</p></div>
@@ -286,6 +265,6 @@ export default function ContractorAnalyticsView({ claims, organizationId, curren
         <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-base font-bold text-[#102A46]">Cartera de aseguranzas</h2><p className="mt-1 text-xs text-slate-500">Proyectos creados durante el periodo seleccionado.</p></div>
         {loading ? <p role="status" className="px-5 py-8 text-sm text-slate-500">Cargando analítica…</p> : claimsInPeriod.length === 0 ? <p className="px-5 py-8 text-sm text-slate-500">No hay reclamos de seguro registrados en este periodo.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 font-semibold">Proyecto</th><th className="px-4 py-3 font-semibold">RCV inicial</th><th className="px-4 py-3 font-semibold">Suplementos</th><th className="px-4 py-3 font-semibold">Valor registrado</th><th className="px-5 py-3 text-right font-semibold">Pagos recibidos</th></tr></thead><tbody className="divide-y divide-slate-100">{claimsInPeriod.map((claim) => { const total = totals[claim.id] || { rcv: 0, retail: 0, approved: 0, collected: 0 }; return <tr key={claim.id} className="hover:bg-slate-50/70"><td className="px-5 py-3"><p className="font-semibold text-slate-800">{claim.name || "Sin nombre"}</p><p className="mt-0.5 text-xs text-slate-500">Reclamo {claim.claimNumber || "sin número"}</p></td><td className="px-4 py-3 tabular-nums">{currency(total.rcv)}</td><td className="px-4 py-3 tabular-nums">{currency(total.approved)}</td><td className="px-4 py-3 font-semibold tabular-nums text-[#102A46]">{currency(total.rcv + total.retail + total.approved)}</td><td className="px-5 py-3 text-right tabular-nums">{currency(total.collected)}</td></tr>; })}</tbody></table></div>}
       </div>
-    </div> : <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center"><span className="mx-auto inline-flex rounded-2xl bg-[#eff4f7] p-3 text-[#315875]"><Store className="size-6"/></span><h2 className="mt-4 text-lg font-bold text-[#102A46]">Retail</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">Esta sección está lista para incorporar los indicadores de tus proyectos retail.</p></div>)}
+    </div>}
   </section>;
 }

@@ -2,11 +2,10 @@ export enum ViewType {
   DASHBOARD = "dashboard",
   INSURANCE_CLAIM = "insurance_claim",
   CLAIMS = "claims",
+  RETAIL_CUSTOMER_PROFILE = "retail_customer_profile",
   PRODUCTION = "production",
   ANALYTICS = "analytics",
-  ANALYTICS_RETAIL = "analytics_retail",
   ANALYTICS_SPECIALIZED_INSURANCE = "analytics_specialized_insurance",
-  ANALYTICS_SPECIALIZED_RETAIL = "analytics_specialized_retail",
   INSURANCE_DIRECTORY = "insurance_directory",
   CONTRACTOR_CASE_REPORTS = "contractor_case_reports",
   MEMBERSHIP_ACCESS = "membership_access",
@@ -162,6 +161,9 @@ export interface TaskItem {
 
 
 
+export type EstimateTrade = "framing" | "roofing" | "siding" | "soffit" | "fascia" | "gutters"
+  | "kitchen" | "bathroom" | "fencing" | "deck";
+
 export interface EstimateItem {
   id: string;
   description: string;
@@ -171,7 +173,10 @@ export interface EstimateItem {
   unitPrice: number;
   total: number;
   warning?: string;
+  trade?: EstimateTrade;
 }
+
+export type EstimateStatus = "Draft" | "Sent" | "Approved" | "Cancelled" | "NotAccepted";
 
 export interface Estimate {
   id: string;
@@ -180,7 +185,11 @@ export interface Estimate {
   address: string;
   clientPhone?: string;
   clientEmail?: string;
-  status: "Draft" | "Sent" | "Approved";
+  status: EstimateStatus;
+  trades?: EstimateTrade[];
+  retailRevision?: string;
+  retailDraft?: import("./lib/retailEstimateDraft").RetailEstimateDraft;
+  projectCharges?: number;
   items: EstimateItem[];
   subtotalMaterials: number;
   subtotalLabor: number;
