@@ -98,6 +98,145 @@
 .pdf-colophon { margin-top: 22px; padding-top: 10px; border-top: 1px solid var(--paper-line); font-size: 11px; }
 .document-pdf-sheet .pdf-colophon span { color: #000; }
 
+.document-pdf-sheet--payment {
+  display: grid;
+  grid-template-columns: minmax(0, 44%) minmax(0, 1fr);
+  align-content: start;
+  border-top-color: var(--invoice-rule, var(--document-accent));
+}
+.document-pdf-sheet--payment > * { grid-column: 1 / -1; }
+.document-pdf-sheet--payment .pdf-letterhead {
+  grid-area: 1 / 1 / span 2;
+  justify-content: center;
+  align-items: flex-start;
+  flex-direction: column;
+  text-align: left;
+  gap: 5px;
+}
+.document-pdf-sheet--payment .pdf-issuer { width: 100%; flex: none; }
+.document-pdf-sheet--payment .pdf-issuer img { width: 100%; height: clamp(92px, 23cqw, 150px); object-position: left; }
+.document-pdf-sheet--payment .pdf-contact {
+  grid-area: 2 / 2;
+  padding: 5px 0 0 10px;
+  font-weight: 700;
+  text-align: right;
+}
+.document-pdf-sheet--payment .pdf-title {
+  grid-area: 1 / 2;
+  align-self: start;
+  margin: 0;
+  padding: 20px 10px 30px 20%;
+  background: var(--invoice-rule, var(--document-accent));
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 92% 80%, 20% 80%);
+  text-align: center;
+  position: relative;
+  isolation: isolate;
+}
+.document-pdf-sheet--payment .pdf-title::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--document-brand);
+  clip-path: polygon(7% 0, 100% 0, 100% 80%, 20% 80%);
+  content: "";
+}
+.document-pdf-sheet--payment .pdf-title h2 {
+  font: 800 clamp(18px, 5cqw, 36px)/1 "Manrope Variable", sans-serif;
+  color: #fff;
+  color: contrast-color(var(--document-brand));
+  text-transform: uppercase;
+}
+.document-pdf-sheet--payment .pdf-title::after { display: none; }
+.document-pdf-sheet--payment .pdf-project {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 18px;
+  padding-block: 15px;
+  border-top: 1px solid var(--paper-line);
+  border-bottom: 0;
+  background: transparent;
+}
+.document-pdf-sheet--payment .pdf-project > div {
+  padding: 0;
+  border: 0;
+  grid-column: 1;
+  text-align: left;
+}
+.document-pdf-sheet--payment .pdf-project > div:first-child {
+  grid-area: 1 / 2 / span 2;
+  padding-left: 12px;
+  text-align: right;
+}
+.document-pdf-sheet--payment .pdf-project > div:last-child { margin-top: 8px; }
+.pdf-received { margin-top: 24px; }
+.document-pdf-sheet .pdf-received h3 { margin-bottom: 8px; font-size: 15px; }
+.document-pdf-sheet .pdf-received table {
+  width: 100%;
+  min-width: 0 !important;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.pdf-received-description { width: 52%; }
+.pdf-received-date { width: 25%; }
+.pdf-received-amount { width: 23%; }
+.document-pdf-sheet .pdf-received :is(th, td) {
+  padding: 9px 6px !important;
+  border-bottom: 1px solid var(--paper-line);
+  background: transparent !important;
+  color: #19262e !important;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  vertical-align: top;
+}
+.document-pdf-sheet .pdf-received :is(th, td):last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.document-pdf-sheet .pdf-received thead th {
+  background: var(--document-brand) !important;
+  color: #fff !important;
+  color: contrast-color(var(--document-brand)) !important;
+}
+.document-pdf-sheet .pdf-received tbody :is(th, td) { background: #f1f3f4 !important; }
+.document-pdf-sheet .pdf-received tr > * + * { border-inline-start: 1px solid #fff; }
+.document-pdf-sheet .pdf-received tfoot :is(th, td) {
+  background: #edf2f4 !important;
+  font-weight: 700;
+}
+.document-pdf-sheet .pdf-received tfoot td { font-size: 17px; }
+.document-pdf-sheet .pdf-received tfoot .pdf-pending-balance :is(th, td) {
+  color: #945157 !important;
+  background: #fbf2f2 !important;
+}
+.pdf-received small { margin-left: 4px; font-size: 10px; }
+.pdf-received > p { margin-top: 14px; }
+.pdf-received tr { break-inside: avoid; }
+.pdf-invoice-contact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 3px;
+  background: var(--invoice-rule, var(--document-accent));
+  color: #111;
+  color: contrast-color(var(--invoice-rule, var(--document-accent)));
+  font-size: 11px;
+  font-weight: 700;
+}
+.pdf-invoice-contact:empty { display: none; }
+.pdf-invoice-contact span {
+  display: inline-flex;
+  flex: 1 1 100px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  text-align: center;
+}
+.pdf-invoice-contact svg { flex: none; }
+
 @container (max-width: 360px) {
   .pdf-letterhead { align-items: flex-start; flex-direction: column; }
   .pdf-contact { text-align: left; }
@@ -111,7 +250,9 @@
 }
 
 @media print {
-  @page contractor-document { size: letter; margin: .45in; }
+  /* Leave no page margin for browser-generated headers and footers.
+     The sheet supplies the document's visual margins. */
+  @page contractor-document { size: letter; margin: 0; }
   body:has(.document-pdf-preview) :not(.document-pdf-preview, .document-pdf-preview *, :has(.document-pdf-preview)) { display: none !important; }
   html:has(.document-pdf-preview), body:has(.document-pdf-preview), body :has(.document-pdf-preview) {
     display: block !important;
@@ -123,11 +264,16 @@
     min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
   }
-  .document-pdf-preview { page: contractor-document; border: 0; box-shadow: none; }
+  .document-pdf-preview { page: contractor-document; border: 0; box-shadow: none; background: #fff; }
   .document-pdf-sheet {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
     min-height: 0;
-    padding: .3in .34in;
+    padding: .83in .79in .75in;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
