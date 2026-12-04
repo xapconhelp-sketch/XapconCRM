@@ -218,6 +218,27 @@ export default function ContractorCaseReportsView({ claims, organizations, activ
     companyClaims.flatMap((claim) => getContractorPendingTasks(claim.tasks)
       .map((task) => ({ company, claim, task }))),
   ), [reports]);
+  const pendingTaskGroups = useMemo(() => {
+    const labels: Record<string, string> = {
+      pending_document: "Documentos pendientes",
+      visit_homeowner: "Visita al homeowner",
+      call_homeowner: "Llamada al homeowner",
+      call_adjuster: "Llamada al ajustador",
+      itel_followup: "Esperando o enviar ITEL",
+      panel_contract_followup: "Esperando o enviar Contrato de Paneles",
+      send_upload_photos: "Enviar o cargar Fotos",
+    };
+    const groups = new Map<string, { title: string; claims: Map<string, Lead> }>();
+    for (const { claim, task } of pendingTaskRows) {
+      const categoryLabel = task.category ? labels[task.category] : undefined;
+      const title = categoryLabel || task.title?.trim().replace(/\s+/g, " ") || "Actividad sin título";
+      const key = title.toLocaleLowerCase("es");
+      const group = groups.get(key) || { title, claims: new Map<string, Lead>() };
+      group.claims.set(claim.id, claim);
+      groups.set(key, group);
+    }
+    return [...groups.entries()].sort(([, a], [, b]) => a.title.localeCompare(b.title, "es"));
+  }, [pendingTaskRows]);
   const totalCases = reports.reduce((sum, report) => sum + report.claims.length, 0);
   const weeklyManagementTotal = reports.reduce((sum, report) => sum + report.claims.reduce((caseSum, claim) => caseSum + countWeeklyTimelineComments(claim, week), 0), 0);
 
@@ -564,27 +585,34 @@ export default function ContractorCaseReportsView({ claims, organizations, activ
           <SummaryCard label="Comentarios en Línea de Tiempo" value={weeklyManagementTotal} />
         </div>
 
-        {displayedCompanies.length > 0 && <section className="case-report-pending-summary mb-6 overflow-hidden rounded-2xl border border-[#D6E2EC] bg-white shadow-[0_4px_18px_rgba(16,42,70,0.04)]" aria-labelledby="pending-task-summary-heading">
+        {displayedCompanies.length > 0 && <section className="case-report-pending-summary @container/pending mb-6 overflow-hidden rounded-2xl border border-[#D6E2EC] bg-white shadow-[0_4px_18px_rgba(16,42,70,0.04)]" aria-labelledby="pending-task-summary-heading">
           <header className="case-report-pending-heading flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-2 sm:px-5">
             <h2 id="pending-task-summary-heading" className="text-sm font-semibold">Resumen de tareas pendientes</h2>
             <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-zinc-700">{pendingTaskRows.length} {pendingTaskRows.length === 1 ? "actividad" : "actividades"}</span>
           </header>
-          {pendingTaskRows.length ? <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse text-left">
-              <thead className="bg-[#FAFBFC] text-[9px] font-bold uppercase tracking-[.08em] text-[#718398]"><tr>
-                <th className="px-5 py-3">Empresa</th><th className="px-5 py-3">Nombre del HO</th><th className="px-5 py-3">Claim</th><th className="px-5 py-3">Actividad pendiente</th><th className="px-5 py-3">Fecha límite</th>
-              </tr></thead>
-              <tbody className="divide-y divide-[#E8EDF1] text-xs text-[#24384B]">
-                {pendingTaskRows.map(({ company, claim, task }) => <tr key={`${claim.id}-${task.id}`} className="case-report-pending-row hover:bg-[#F8FAFC]">
-                  <td className="px-5 py-3 font-medium text-[#53677B]">{companyLabel(company)}</td>
-                  <td className="px-5 py-3 font-semibold text-[#102A46]">{claim.name || "Sin nombre registrado"}</td>
-                  <td className="px-5 py-3 tabular-nums">{claim.claimNumber || "Sin número"}</td>
-                  <td className="px-5 py-3 font-semibold text-zinc-800">{task.title || "Actividad sin título"}</td>
-                  <td className="px-5 py-3 whitespace-nowrap text-[#607286]">{task.dueDate ? formatDate(task.dueDate) : "Sin fecha límite"}</td>
-                </tr>)}
-              </tbody>
-            </table>
-          </div> : <p className="px-5 py-6 text-sm text-[#607286]">No hay tareas pendientes en los casos incluidos.</p>}
+          {pendingTaskGroups.length ? (
+            <div className="grid grid-cols-1 items-start gap-3 bg-zinc-50 p-3 sm:p-4 @min-[720px]/pending:grid-cols-2 print:block print:space-y-3">
+              {pendingTaskGroups.map(([key, group]) => (
+                <section key={key} className="min-w-0 rounded-xl border border-zinc-200 bg-white">
+                  <h3 className="break-words rounded-t-[inherit] bg-black px-4 py-3 text-sm font-semibold text-white">{group.title}</h3>
+                  <table className="w-full table-fixed border-collapse text-left text-xs text-zinc-700">
+                    <thead className="bg-zinc-50 text-zinc-600">
+                      <tr><th scope="col" className="w-[37%] px-3 py-2">Homeowner</th><th scope="col" className="w-[33%] px-3 py-2">Claim</th><th scope="col" className="px-3 py-2">Aseguranza</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200">
+                      {[...group.claims.values()].map(claim => (
+                        <tr key={claim.id} className="case-report-pending-row align-top">
+                          <td className="break-words px-3 py-2.5 font-semibold text-zinc-900">{claim.name || "Sin nombre"}</td>
+                          <td className="[overflow-wrap:anywhere] px-3 py-2.5 tabular-nums">{claim.claimNumber || "Sin número"}</td>
+                          <td className="break-words px-3 py-2.5">{claim.insuranceProvider || "Sin aseguradora"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              ))}
+            </div>
+          ) : <p className="px-5 py-6 text-sm text-[#607286]">No hay tareas pendientes en los casos incluidos.</p>}
         </section>}
 
         {!displayedCompanies.length ? <div className="rounded-xl border border-dashed border-[#C7D1DA] bg-white p-10 text-center text-sm text-[#53677B]">Selecciona una empresa contratista o “Todas las empresas” en el filtro superior.</div> : reports.map(({ company, claims: companyClaims }) => (

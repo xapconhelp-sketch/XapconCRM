@@ -201,7 +201,7 @@ function HomeownerServicePanel({
       {contacts.length > 0 && (
         <div className="mt-3 border-t border-[#E6ECF1] pt-3">
           <p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#566A7E]">Registros guardados</p>
-          <ul className="space-y-2">
+          <ul className="claim-record-grid">
             {contacts.map(contact => (
               <li key={contact.id} className="rounded-lg border border-[#E1E8EF] bg-white px-3 py-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -234,7 +234,7 @@ function HomeownerServicePanel({
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
-                {contact.note && <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-[#566A7E]">{contact.note}</p>}
+                {contact.note && <p className="admin-claim-record-note mt-1">{contact.note}</p>}
               </li>
             ))}
           </ul>
@@ -439,7 +439,7 @@ function AdminClaimRecordsList({ leadId, records, type, onDelete }: {
         <div><h4 className="text-[11px] font-bold tracking-[.02em] text-[#183249]">Registros guardados</h4><p className="mt-0.5 text-[9px] text-[#7A8998]">Historial de actividad del caso</p></div>
         <span className="rounded-full border border-[#DCE4EB] bg-white px-2.5 py-1 text-[9px] font-semibold tabular-nums text-[#536879]">{filteredRecords.length} {filteredRecords.length === 1 ? "registro" : "registros"}</span>
       </div>
-      <ul className="admin-claim-record-list space-y-2.5">
+      <ul className="admin-claim-record-list claim-record-grid">
         {filteredRecords.map(record => (
           <li key={record.id} className="admin-claim-record-card">
             <div className="admin-claim-record-card-header">
@@ -2134,7 +2134,7 @@ export default function LeadsView({
                     })}
                   </div>
                   {activeRecordTab === "nosotros" && onSaveAdminClaimRecord && onDeleteAdminClaimRecord && (
-                    <div className="space-y-4">
+                    <div className="claim-record-grid">
                       <AdminDocumentsSentPanel
                         lead={selectedLead}
                         records={selectedLead.adminClaimRecords || []}

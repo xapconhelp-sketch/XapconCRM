@@ -62,6 +62,15 @@ export default function InsuranceDirectoryView({
   canManageDirectory = true,
   directoryRefreshKey = 0,
 }: InsuranceDirectoryViewProps) {
+  const displayCompanyName = (name: string) => {
+    if (!canManageDirectory) return name;
+    switch (name.trim().toLowerCase()) {
+      case "progressive (home advantage)": return "Progressive";
+      case "national general (allstate)": return "National General";
+      case "safeco insurance (liberty mutual)": return "Saffeco Insurance";
+      default: return name;
+    }
+  };
   const [searchTerm, setSearchTerm] = useState("");
   const [filter, setFilter] = useState<DirectoryFilter>("all");
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
@@ -115,6 +124,7 @@ export default function InsuranceDirectoryView({
     return directory.filter((company) => {
       const matchesQuery = !query || [
         company.name,
+        displayCompanyName(company.name),
         ...company.aliases,
         ...company.emails,
         ...company.adjusters,
@@ -124,7 +134,7 @@ export default function InsuranceDirectoryView({
         || (filter === "missing-contact" && company.emails.length === 0);
       return matchesQuery && matchesFilter;
     });
-  }, [directory, filter, searchTerm]);
+  }, [directory, filter, searchTerm, canManageDirectory]);
 
   const summary = useMemo(() => ({
     companies: directory.length,
@@ -329,7 +339,7 @@ export default function InsuranceDirectoryView({
                   >
                     <CompanyMark active={isSelected} />
                     <span className="min-w-0 flex-1">
-                      <span className={`block truncate text-[13px] font-semibold ${isSelected ? "text-[#102A46]" : "text-slate-800"}`}>{company.name}</span>
+                      <span className={`block truncate text-[13px] font-semibold ${isSelected ? "text-[#102A46]" : "text-slate-800"}`}>{displayCompanyName(company.name)}</span>
                       <span className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
                         <span>{company.totalClaims} {company.totalClaims === 1 ? "caso" : "casos"}</span>
                         <span className="h-0.5 w-0.5 rounded-full bg-slate-300" />
@@ -358,14 +368,14 @@ export default function InsuranceDirectoryView({
                   <div className="flex min-w-0 items-center gap-2">
                     <CompanyMark compact />
                     <div className="min-w-0">
-                      <h2 className="break-words text-base font-semibold tracking-tight">{selectedCompany.name}</h2>
+                      <h2 className="break-words text-base font-semibold tracking-tight">{displayCompanyName(selectedCompany.name)}</h2>
                       {selectedCompanyNote && <p className="mt-0.5 line-clamp-2 text-xs text-zinc-300">{selectedCompanyNote}</p>}
                     </div>
                   </div>
                   {canManageDirectory && <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                       <button onClick={openEditCompany} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-600 px-2.5 text-xs font-semibold text-zinc-50 transition hover:bg-zinc-800"><Pencil className="h-3.5 w-3.5" /> Editar</button>
                       <button onClick={() => { setCustomCompanyName(""); setIsAddingNewCompany(true); }} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-50 px-2.5 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-200"><Plus className="h-3.5 w-3.5" /> Nueva aseguranza</button>
-                      <button onClick={() => { setDirectoryActionError(""); setIsConfirmingDelete(true); }} aria-label={`Eliminar ${selectedCompany.name}`} title="Eliminar aseguradora del directorio" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/70 text-white transition hover:bg-zinc-800"><Trash2 className="h-4 w-4" /></button>
+                      <button onClick={() => { setDirectoryActionError(""); setIsConfirmingDelete(true); }} aria-label={`Eliminar ${displayCompanyName(selectedCompany.name)}`} title="Eliminar aseguradora del directorio" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/70 text-white transition hover:bg-zinc-800"><Trash2 className="h-4 w-4" /></button>
                   </div>}
                 </div>
 
@@ -440,7 +450,7 @@ export default function InsuranceDirectoryView({
         </> : canManageDirectory ? <InsuranceCarrierComparison claims={claims.filter((claim) => claim.is_insurance_claim)} /> : <InsuranceCarrierAnalytics claims={claims} organizationId={organizationId} />}
       </div>
 
-      {canManageDirectory && isAddingContact && selectedCompany && <Dialog title="Agregar dato de contacto" subtitle={`Completa la agenda de ${selectedCompany.name}.`} onClose={() => setIsAddingContact(false)}>
+      {canManageDirectory && isAddingContact && selectedCompany && <Dialog title="Agregar dato de contacto" subtitle={`Completa la agenda de ${displayCompanyName(selectedCompany.name)}.`} onClose={() => setIsAddingContact(false)}>
         <form onSubmit={handleSaveContact} className="space-y-4">
           <FormField label="Correo de reclamos" type="email" placeholder="claims@aseguradora.com" value={newEmail} onChange={setNewEmail} />
           <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">Notas para el equipo</span><RoleTextarea rows={3} placeholder="Horario, extensión o indicaciones..." value={newNotes} onChange={(event) => setNewNotes(event.target.value)} className={`${inputClass} resize-y`} /></label>
@@ -457,7 +467,7 @@ export default function InsuranceDirectoryView({
         </form>
       </Dialog>}
 
-      {canManageDirectory && isEditingCompany && selectedCompany && <Dialog title="Editar aseguradora" subtitle={`Actualiza los correos y las notas de ${selectedCompany.name}.`} onClose={() => setIsEditingCompany(false)}>
+      {canManageDirectory && isEditingCompany && selectedCompany && <Dialog title="Editar aseguradora" subtitle={`Actualiza los correos y las notas de ${displayCompanyName(selectedCompany.name)}.`} onClose={() => setIsEditingCompany(false)}>
         <form onSubmit={handleEditCompany} className="space-y-4">
           <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">Correos de reclamos</span><RoleTextarea rows={6} value={editEmails} onChange={(event) => setEditEmails(event.target.value)} placeholder="Un correo por línea" className={`${inputClass} resize-y font-mono text-xs`} /><span className="mt-1.5 block text-[11px] text-slate-500">Puedes incluir varios; sepáralos con saltos de línea o comas.</span></label>
           <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">Notas</span><RoleTextarea rows={3} value={editNotes} onChange={(event) => setEditNotes(event.target.value)} placeholder="Información útil para el equipo..." className={`${inputClass} resize-y`} /></label>
@@ -466,7 +476,7 @@ export default function InsuranceDirectoryView({
         </form>
       </Dialog>}
 
-      {canManageDirectory && isConfirmingDelete && selectedCompany && <Dialog title="Eliminar del directorio" subtitle={selectedCompany.name} onClose={() => setIsConfirmingDelete(false)}>
+      {canManageDirectory && isConfirmingDelete && selectedCompany && <Dialog title="Eliminar del directorio" subtitle={displayCompanyName(selectedCompany.name)} onClose={() => setIsConfirmingDelete(false)}>
         <div className="space-y-4">
           <div className="rounded-xl border border-rose-100 bg-rose-50 p-4 text-sm leading-6 text-rose-900">La aseguradora y sus correos y notas guardados se quitarán del directorio. Sus {selectedCompany.totalClaims} expedientes relacionados conservarán la información del caso.</div>
           {directoryActionError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">{directoryActionError}</p>}
