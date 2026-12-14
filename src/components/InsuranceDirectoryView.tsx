@@ -291,8 +291,12 @@ export default function InsuranceDirectoryView({
           </div>
           <div className="insurance-directory-metrics relative mt-4 grid grid-cols-1 gap-3 border-t border-white/10 pt-4 sm:grid-cols-3 sm:gap-6">
             <SummaryMetric label="Aseguradoras en catálogo" value={summary.companies} illustration="insurance" />
-            <SummaryMetric label="Casos relacionados" value={summary.cases} illustration="claim" />
-            <SummaryMetric label="Con correo registrado" value={summary.withContacts} illustration="mail" />
+            {canManageDirectory && (
+              <>
+                <SummaryMetric label="Casos relacionados" value={summary.cases} illustration="claim" />
+                <SummaryMetric label="Con correo registrado" value={summary.withContacts} illustration="mail" />
+              </>
+            )}
           </div>
         </header>
 

@@ -7,10 +7,12 @@ type Props = {
   type?: "text" | "number" | "date";
   min?: number;
   accessibleLabel?: string;
+  readOnly?: boolean;
+  name?: string;
 };
 
 export default function ClaimFinanceField({
-  label, value, onChange, type = "text", min, accessibleLabel,
+  label, value, onChange, type = "text", min, accessibleLabel, readOnly, name,
 }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const numeric = type === "number";
@@ -20,12 +22,14 @@ export default function ClaimFinanceField({
       {label}
       <input
         aria-label={accessibleLabel}
+        name={name}
+        readOnly={readOnly}
         type={type}
         min={min}
         step={numeric ? "any" : undefined}
         value={numeric && draft !== null ? draft : value}
         onFocus={() => {
-          if (numeric) setDraft(value !== "" && Number(value) === 0 ? "" : String(value));
+          if (numeric && !readOnly) setDraft(value !== "" && Number(value) === 0 ? "" : String(value));
         }}
         onBlur={() => setDraft(null)}
         onChange={event => {

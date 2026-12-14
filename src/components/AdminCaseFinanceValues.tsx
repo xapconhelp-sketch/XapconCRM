@@ -1,3 +1,4 @@
+import { syncSowRcv } from "../lib/claimSow";
 import Field from "./ClaimFinanceField";
 import { useEffect, useState } from "react";
 import { AlertCircle, Check, CheckCircle2, LoaderCircle, Plus, Trash2 } from "lucide-react";
@@ -7,6 +8,7 @@ import { supabase } from "../lib/supabase";
 type RecordType = "estimate" | "sow" | "supplement";
 type Entry = {
   id?: string;
+  hadAmount?: boolean;
   lead_id: string;
   organization_id: string;
   record_type: RecordType;
@@ -27,7 +29,7 @@ const emptyEntry = (claim: Pick<Lead, "id" | "organizationId">, recordType: Reco
   estimate_sent: false,
 });
 
-export default function AdminCaseFinanceValues({ claim, sowOnly = false }: { claim: Pick<Lead, "id" | "name" | "organizationId">; sowOnly?: boolean }) {
+export default function AdminCaseFinanceValues({ claim, sowOnly = false, onRcvChange }: { claim: Pick<Lead, "id" | "name" | "organizationId">; sowOnly?: boolean; onRcvChange?: (amount: number | null) => void }) {
   const [estimate, setEstimate] = useState<Entry>(() => emptyEntry(claim, "estimate", 1));
   const [sows, setSows] = useState<Entry[]>([]);
   const [supplements, setSupplements] = useState<Entry[]>([]);
@@ -56,7 +58,7 @@ export default function AdminCaseFinanceValues({ claim, sowOnly = false }: { cla
         return;
       }
       const rows = (data || []) as StoredEntry[];
-      const convert = (row: StoredEntry): Entry => ({ ...row, amount: row.amount === null ? "" : String(row.amount) });
+      const convert = (row: StoredEntry): Entry => ({ ...row, hadAmount: row.amount !== null, amount: row.amount === null ? "" : String(row.amount) });
       const estimateRow = rows.find(row => row.record_type === "estimate" && row.entry_number === 1);
       setEstimate(estimateRow ? convert(estimateRow) : emptyEntry(claim, "estimate", 1));
       setSows(rows.filter(row => row.record_type === "sow" && row.entry_number <= CAPACITY.sow).map(convert));
@@ -78,6 +80,17 @@ export default function AdminCaseFinanceValues({ claim, sowOnly = false }: { cla
     if (recordType === "supplement") setSupplements(current => current.map(updateRow));
     setNotice(null);
   };
+  const syncRcv = async (entry: Entry) => {
+    try {
+      const amount = await syncSowRcv(entry.lead_id, entry.organization_id, !!entry.hadAmount);
+      if (amount !== undefined) onRcvChange?.(amount);
+      return true;
+    } catch {
+      setNotice({ kind: "error", message: "El SOW cambió, pero no se pudo actualizar el RCV. Revisa el resumen financiero." });
+      return false;
+    }
+  };
+
   const save = async (entry: Entry) => {
     if (!claim.organizationId) return setNotice({ kind: "error", message: "Este expediente no tiene una empresa vinculada." });
     const amount = entry.amount.trim() === "" ? null : Number(entry.amount);
@@ -98,10 +111,11 @@ export default function AdminCaseFinanceValues({ claim, sowOnly = false }: { cla
         .select("id,lead_id,organization_id,record_type,entry_number,amount,event_date,estimate_sent").single();
       if (error) throw error;
       const saved = data as StoredEntry;
-      const next = { ...saved, amount: saved.amount === null ? "" : String(saved.amount) };
+      const next = { ...saved, hadAmount: saved.amount !== null, amount: saved.amount === null ? "" : String(saved.amount) };
       if (saved.record_type === "estimate") setEstimate(next);
       if (saved.record_type === "sow") setSows(current => current.map(row => row.entry_number === saved.entry_number ? next : row));
       if (saved.record_type === "supplement") setSupplements(current => current.map(row => row.entry_number === saved.entry_number ? next : row));
+      if (saved.record_type === "sow" && !(await syncRcv(entry))) return;
       setNotice({ kind: "success", message: `${saved.record_type === "estimate" ? "Estimado" : `${saved.record_type === "sow" ? "SOW" : "Suplemento"} ${saved.entry_number}`} guardado.` });
     } catch (error) {
       setNotice({ kind: "error", message: `No se pudo guardar: ${error instanceof Error ? error.message : "Error de conexión"}` });
@@ -127,10 +141,11 @@ export default function AdminCaseFinanceValues({ claim, sowOnly = false }: { cla
     const key = `${entry.record_type}:${entry.entry_number}`;
     setSavingKey(key);
     try {
-      const { error } = await supabase.from("admin_insurance_values").delete().eq("id", entry.id).eq("lead_id", claim.id).eq("record_type", entry.record_type).select("id").single();
+      const { error } = await supabase.from("admin_insurance_values").delete().eq("id", entry.id).eq("lead_id", claim.id).eq("organization_id", entry.organization_id).eq("record_type", entry.record_type).select("id").single();
       if (error) throw error;
       if (entry.record_type === "sow") setSows(rows => rows.filter(row => row.entry_number !== entry.entry_number));
       if (entry.record_type === "supplement") setSupplements(rows => rows.filter(row => row.entry_number !== entry.entry_number));
+      if (entry.record_type === "sow" && !(await syncRcv(entry))) return;
       setNotice({ kind: "success", message: `${label} eliminado.` });
     } catch (error) {
       setNotice({ kind: "error", message: `No se pudo eliminar: ${error instanceof Error ? error.message : "Error de conexión"}` });

@@ -1,13 +1,14 @@
+import { costGroup, deductibleTotals, netPayments } from "../../lib/contractorKpis.js";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, BadgeDollarSign, FileCheck2, ReceiptText, UsersRound, Wallet, TrendingUp } from "lucide-react";
+import { ArrowDownToLine, BadgeDollarSign, FileCheck2, Clock3, TrendingUp, HardHat, Package, TrendingDown, ReceiptText } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { ViewType, type Lead } from "../../types";
 import { supabase } from "../../lib/supabase";
 import { queryAll } from "../../lib/queryAll.js";
 
-type ClaimTotals = { rcv: number; retail: number; approved: number; collected: number };
-type PeriodEntry = { kind: "income" | "expense" | "improvement" | "supplement"; amount: number; date: string };
-type PeriodFilter = "week" | "month";
+type ClaimTotals = { rcv: number; retail: number; collected: number; depreciation: number; deductible: number; receivedDeductible: number | null };
+type PeriodEntry = { kind: "income" | "expense" | "improvement"; group?: "materials" | "labor"; amount: number; date: string };
+type PeriodFilter = "week" | "month" | "all";
 type AnalyticsView = ViewType.ANALYTICS | ViewType.ANALYTICS_SPECIALIZED_INSURANCE;
 
 const numberFormat = new Intl.NumberFormat("es-CO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -19,6 +20,7 @@ function parseDate(value?: string | null) {
 }
 
 function getPeriodRange(period: PeriodFilter, selectedMonth: string, now = new Date()) {
+  if (period === "all") return { label: "Todo el historial" };
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   if (period === "week") {
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
@@ -39,12 +41,13 @@ function getPeriodRange(period: PeriodFilter, selectedMonth: string, now = new D
   };
 }
 
-function inRange(value: string | undefined, range: { start: number; end: number }) {
+function inRange(value: string | undefined, range: ReturnType<typeof getPeriodRange>) {
+  if (range.start === undefined) return true;
   const date = parseDate(value);
   return Number.isFinite(date) && date >= range.start && date <= range.end;
 }
 
-function statusCounts(claims: Lead[], range: { start: number; end: number }) {
+function statusCounts(claims: Lead[], range: ReturnType<typeof getPeriodRange>) {
   const ids = {
     new: new Set<string>(),
     approved: new Set<string>(),
@@ -55,8 +58,7 @@ function statusCounts(claims: Lead[], range: { start: number; end: number }) {
     if (inRange(claim.created_at || claim.createdAt, range)) ids.new.add(claim.id);
     (claim.timeline || []).forEach((event) => {
       if (event.type !== "status_change") return;
-      const eventDate = parseDate(event.date || event.timestamp);
-      if (!Number.isFinite(eventDate) || eventDate < range.start || eventDate > range.end) return;
+      if (!inRange(event.date || event.timestamp, range)) return;
       const status = (event.toStatus || String(event.content || "").split("→").at(-1)?.trim() || "").toLowerCase();
       if (status.includes("aprobado")) ids.approved.add(claim.id);
       if (status.includes("negado") || status.includes("denied")) ids.denied.add(claim.id);
@@ -154,42 +156,46 @@ export default function ContractorAnalyticsView({ claims, organizationId, curren
         setLoading(false);
         return;
       }
-      const [financials, supplements, payments, costs] = await Promise.all([
-        queryAll((from, to) => supabase.from("contractor_claim_financials").select("claim_id, rcv, retail_upgrades, contract_signed_date, created_at").eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
-        queryAll((from, to) => supabase.from("contractor_claim_supplements").select("claim_id, approved_amount, approval_date, created_at").eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
-        queryAll((from, to) => supabase.from("contractor_claim_payments").select("claim_id, amount, status, received_date, created_at").eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
-        queryAll((from, to) => supabase.from("contractor_claim_costs").select("claim_id, amount, is_return_credit, paid_date, created_at").eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
+      const [financials, payments, costs] = await Promise.all([
+        queryAll((from, to) => supabase.from("contractor_claim_financials").select("claim_id, rcv, deductible, non_recoverable_depreciation, retail_upgrades, contract_signed_date, created_at").eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
+        queryAll((from, to) => supabase.from("contractor_claim_payments").select("claim_id, amount, payment_type, status, received_date, created_at").eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
+        queryAll((from, to) => supabase.from("contractor_claim_costs").select("claim_id, amount, category, is_return_credit, paid_date, created_at").eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
       ]);
       if (!active) return;
-      const failed = financials.error || supplements.error || payments.error || costs.error;
+      const failed = financials.error || payments.error || costs.error;
       if (failed) {
         setError(`No se pudieron cargar las analíticas. ${failed.message}`);
         setLoading(false);
         return;
       }
       const next: Record<string, ClaimTotals> = {};
-      const rowFor = (claimId: string) => next[claimId] ||= { rcv: 0, retail: 0, approved: 0, collected: 0 };
+      const rowFor = (claimId: string) => next[claimId] ||= { rcv: 0, retail: 0, collected: 0, depreciation: 0, deductible: 0, receivedDeductible: null };
       const nextEntries: PeriodEntry[] = [];
       for (const row of financials.data || []) {
         const total = rowFor(row.claim_id);
+        total.depreciation = Number(row.non_recoverable_depreciation || 0);
+        total.deductible = Number(row.deductible || 0);
         total.rcv = Number(row.rcv || 0);
         total.retail = Number(row.retail_upgrades || 0);
         if (total.retail > 0) nextEntries.push({ kind: "improvement", amount: total.retail, date: row.contract_signed_date || row.created_at || "" });
       }
-      for (const row of supplements.data || []) {
-        const amount = Number(row.approved_amount || 0);
-        rowFor(row.claim_id).approved += amount;
-        if (amount > 0) nextEntries.push({ kind: "supplement", amount, date: row.approval_date || row.created_at || "" });
-      }
       for (const row of payments.data || []) {
-        if (row.status !== "received" && row.status !== "deposited") continue;
-        const amount = Number(row.amount || 0);
-        rowFor(row.claim_id).collected += amount;
-        nextEntries.push({ kind: "income", amount, date: row.received_date || row.created_at || "" });
+        if (row.payment_type === "deductible") {
+          const total = rowFor(row.claim_id);
+          if (row.status === "received") {
+            total.receivedDeductible = (total.receivedDeductible ?? 0) + Number(row.amount);
+          } else if (!total.deductible) {
+            total.deductible = Number(row.amount);
+          }
+        }
+      }
+      for (const payment of netPayments(payments.data || [], next)) {
+        rowFor(payment.claimId).collected += payment.gross;
+        nextEntries.push({ kind: "income", amount: payment.net, date: payment.date });
       }
       for (const row of costs.data || []) {
         const amount = Number(row.amount || 0) * (row.is_return_credit ? -1 : 1);
-        nextEntries.push({ kind: "expense", amount, date: row.paid_date || row.created_at || "" });
+        nextEntries.push({ kind: "expense", group: costGroup(row.category), amount, date: row.paid_date || row.created_at || "" });
       }
       setTotals(next);
       setPeriodEntries(nextEntries);
@@ -202,31 +208,36 @@ export default function ContractorAnalyticsView({ claims, organizationId, curren
   const claimsInPeriod = useMemo(() => claims.filter((claim) => inRange(claim.created_at || claim.createdAt, range)), [claims, range]);
   const periodCaseCounts = useMemo(() => statusCounts(claims, range), [claims, range]);
   const filteredEntries = useMemo(() => periodEntries.filter((entry) => inRange(entry.date, range)), [periodEntries, range]);
+  const projects = claimsInPeriod.map(claim => totals[claim.id]);
+  const deductible = deductibleTotals(projects);
+  const depreciation = projects.reduce((sum, row) => sum + (row?.depreciation ?? 0), 0);
+  const costTotal = (group: "materials" | "labor") => filteredEntries.reduce(
+    (sum, entry) => entry.group === group ? sum + entry.amount : sum, 0);
   const projectsValue = claimsInPeriod.reduce((sum, claim) => {
     const total = totals[claim.id];
-    return sum + (total?.rcv || 0) + (total?.retail || 0) + (total?.approved || 0);
+    return sum + (total?.rcv || 0) + (total?.retail || 0);
   }, 0);
   const projectReceivable = Math.max(0, claimsInPeriod.reduce((sum, claim) => {
     const total = totals[claim.id];
-    return sum + (total?.rcv || 0) + (total?.retail || 0) + (total?.approved || 0) - (total?.collected || 0);
+    return sum + (total?.rcv || 0) + (total?.retail || 0) - (total?.collected || 0);
   }, 0));
-  const periodApproved = filteredEntries.filter((entry) => entry.kind === "supplement").reduce((sum, entry) => sum + entry.amount, 0);
   const periodIncome = filteredEntries.filter((entry) => entry.kind === "income").reduce((sum, entry) => sum + entry.amount, 0);
-  const periodExpenses = filteredEntries.filter((entry) => entry.kind === "expense").reduce((sum, entry) => sum + entry.amount, 0);
   const periodImprovements = filteredEntries.filter((entry) => entry.kind === "improvement").reduce((sum, entry) => sum + entry.amount, 0);
 
   const isSpecializedView = currentView === ViewType.ANALYTICS_SPECIALIZED_INSURANCE;
   const sectionTitle = `${isSpecializedView ? "Especializada" : "General"} · Aseguranzas`;
   const coreKpis: Array<{ label: string; value: string; detail: string; icon: LucideIcon }> = [
-    { label: "Valor de proyectos", value: currency(projectsValue), detail: "Proyectos creados en el periodo", icon: BadgeDollarSign },
+    { label: "Valor de proyectos", value: currency(projectsValue), detail: "RCV y mejoras de los proyectos creados en el periodo", icon: BadgeDollarSign },
     { label: "Saldo por cobrar", value: currency(projectReceivable), detail: "Saldo de los proyectos del periodo", icon: FileCheck2 },
-    { label: "Suplementos aprobados", value: currency(periodApproved), detail: "Aprobaciones adicionales del periodo", icon: ReceiptText },
-    { label: "Pagos recibidos", value: currency(periodIncome), detail: "Cobros marcados como recibidos o depositados", icon: ArrowDownToLine },
+    { label: "Depre. no recuperable", value: currency(depreciation), detail: "Depreciación no recuperable de los proyectos del periodo", icon: TrendingDown },
+    { label: "Pagos recibidos", value: currency(periodIncome), detail: "Cobros menos depreciación no recuperable", icon: ArrowDownToLine },
   ];
-  const squadKpis: Array<{ label: string; value: string; detail: string; icon: LucideIcon }> = [
-    { label: "Ingresos por Escuadra", value: currency(periodIncome), detail: "Cobros de reclamos de tu organización; aún sin desglose por cuadrilla", icon: UsersRound },
-    { label: "Gastos por Escuadra", value: currency(periodExpenses), detail: "Costos registrados en reclamos de tu organización; aún sin desglose por cuadrilla", icon: Wallet },
-    { label: "Ingresos de Mejoras", value: currency(periodImprovements), detail: "Valor de mejoras registrado en el periodo", icon: TrendingUp },
+  const financialKpis = [
+    { label: "Deducible recibido", value: currency(deductible.yes), detail: "Cobros con estado «Recibido»", icon: ReceiptText },
+    { label: "Deducible no recibido", value: deductible.no < 0 ? "−" + currency(-deductible.no) : currency(0), detail: "RCV menos deducible, en negativo", icon: Clock3 },
+    { label: "Total Materiales", value: currency(costTotal("materials")), detail: "Materiales menos devoluciones del periodo", icon: Package },
+    { label: "Total Mano de Obra", value: currency(costTotal("labor")), detail: "Mano de obra menos créditos del periodo", icon: HardHat },
+    { label: "Total Mejoras", value: currency(periodImprovements), detail: "Valor de mejoras registrado en el periodo", icon: TrendingUp },
   ];
 
   return <section className="mx-auto min-h-0 w-full max-w-[1500px] flex-1 space-y-5 overflow-y-auto p-4 sm:p-6" aria-label={`Analítica de contratista · ${sectionTitle}`}>
@@ -248,7 +259,7 @@ export default function ContractorAnalyticsView({ claims, organizationId, curren
           {period === "month" && <label className="sr-only" htmlFor="analytics-month">Seleccionar mes y año</label>}
           {period === "month" && <input id="analytics-month" type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} aria-label="Seleccionar mes y año" className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#102A46] outline-none focus:border-[#315875] focus:ring-2 focus:ring-[#315875]/15" />}
           <div role="group" aria-label="Filtrar analítica por periodo" className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
-            {([{ value: "week", label: "Semana" }, { value: "month", label: "Mes" }] as const).map((option) => <button key={option.value} type="button" aria-pressed={period === option.value} onClick={() => setPeriod(option.value)} className={`min-h-8 rounded-md px-4 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#315875] ${period === option.value ? "bg-[#102A46] text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-[#102A46]"}`}>{option.label}</button>)}
+            {([{ value: "week", label: "Semana" }, { value: "month", label: "Mes" }, { value: "all", label: "Todo" }] as const).map((option) => <button key={option.value} type="button" aria-pressed={period === option.value} onClick={() => setPeriod(option.value)} className={`min-h-8 rounded-md px-4 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#315875] ${period === option.value ? "bg-[#102A46] text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-[#102A46]"}`}>{option.label}</button>)}
           </div>
         </div>
       </div>
@@ -256,14 +267,14 @@ export default function ContractorAnalyticsView({ claims, organizationId, curren
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-rows-2">
           {coreKpis.map(({ label, value, detail, icon: Icon }) => <article key={label} className="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-medium text-slate-500">{label}</p><p className="mt-2 text-2xl font-bold tracking-tight text-[#102A46]">{loading ? "—" : value}</p></div><span className="shrink-0 rounded-lg bg-[#eff4f7] p-2 text-[#315875]"><Icon className="size-5"/></span></div><p className="mt-3 text-xs leading-5 text-slate-500">{detail}</p></article>)}
         </div>
-        <CasesStatusChart counts={periodCaseCounts} periodLabel={period === "week" ? "la semana seleccionada" : "el mes seleccionado"} />
+        <CasesStatusChart counts={periodCaseCounts} periodLabel={period === "week" ? "la semana seleccionada" : period === "month" ? "el mes seleccionado" : "todo el historial"} />
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {squadKpis.map(({ label, value, detail, icon: Icon }) => <article key={label} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-medium text-slate-500">{label}</p><p className="mt-2 text-2xl font-bold tracking-tight text-[#102A46]">{loading ? "—" : value}</p></div><span className="shrink-0 rounded-lg bg-[#eff4f7] p-2 text-[#315875]"><Icon className="size-5"/></span></div><p className="mt-3 text-xs leading-5 text-slate-500">{detail}</p></article>)}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+        {financialKpis.map(({ label, value, detail, icon: Icon }, index) => <article key={label} className={`rounded-xl border border-slate-200 bg-white p-4 shadow-sm ${index < 2 ? "xl:col-span-3" : "xl:col-span-2"}`}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-medium text-slate-500">{label}</p><p className="mt-2 text-2xl font-bold tracking-tight text-[#102A46]">{loading ? "—" : value}</p></div><span className="shrink-0 rounded-lg bg-[#eff4f7] p-2 text-[#315875]"><Icon className="size-5"/></span></div><p className="mt-3 text-xs leading-5 text-slate-500">{detail}</p></article>)}
       </div>
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-base font-bold text-[#102A46]">Cartera de aseguranzas</h2><p className="mt-1 text-xs text-slate-500">Proyectos creados durante el periodo seleccionado.</p></div>
-        {loading ? <p role="status" className="px-5 py-8 text-sm text-slate-500">Cargando analítica…</p> : claimsInPeriod.length === 0 ? <p className="px-5 py-8 text-sm text-slate-500">No hay reclamos de seguro registrados en este periodo.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 font-semibold">Proyecto</th><th className="px-4 py-3 font-semibold">RCV inicial</th><th className="px-4 py-3 font-semibold">Suplementos</th><th className="px-4 py-3 font-semibold">Valor registrado</th><th className="px-5 py-3 text-right font-semibold">Pagos recibidos</th></tr></thead><tbody className="divide-y divide-slate-100">{claimsInPeriod.map((claim) => { const total = totals[claim.id] || { rcv: 0, retail: 0, approved: 0, collected: 0 }; return <tr key={claim.id} className="hover:bg-slate-50/70"><td className="px-5 py-3"><p className="font-semibold text-slate-800">{claim.name || "Sin nombre"}</p><p className="mt-0.5 text-xs text-slate-500">Reclamo {claim.claimNumber || "sin número"}</p></td><td className="px-4 py-3 tabular-nums">{currency(total.rcv)}</td><td className="px-4 py-3 tabular-nums">{currency(total.approved)}</td><td className="px-4 py-3 font-semibold tabular-nums text-[#102A46]">{currency(total.rcv + total.retail + total.approved)}</td><td className="px-5 py-3 text-right tabular-nums">{currency(total.collected)}</td></tr>; })}</tbody></table></div>}
+        {loading ? <p role="status" className="px-5 py-8 text-sm text-slate-500">Cargando analítica…</p> : claimsInPeriod.length === 0 ? <p className="px-5 py-8 text-sm text-slate-500">No hay reclamos de seguro registrados en este periodo.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 font-semibold">Proyecto</th><th className="px-4 py-3 font-semibold">RCV</th><th className="px-4 py-3 font-semibold">Mejoras</th><th className="px-4 py-3 font-semibold">Valor registrado</th><th className="px-5 py-3 text-right font-semibold">Pagos brutos</th></tr></thead><tbody className="divide-y divide-slate-100">{claimsInPeriod.map((claim) => { const total = totals[claim.id] || { rcv: 0, retail: 0, collected: 0, depreciation: 0, deductible: 0, receivedDeductible: null }; return <tr key={claim.id} className="hover:bg-slate-50/70"><td className="px-5 py-3"><p className="font-semibold text-slate-800">{claim.name || "Sin nombre"}</p><p className="mt-0.5 text-xs text-slate-500">Reclamo {claim.claimNumber || "sin número"}</p></td><td className="px-4 py-3 tabular-nums">{currency(total.rcv)}</td><td className="px-4 py-3 tabular-nums">{currency(total.retail)}</td><td className="px-4 py-3 font-semibold tabular-nums text-[#102A46]">{currency(total.rcv + total.retail)}</td><td className="px-5 py-3 text-right tabular-nums">{currency(total.collected)}</td></tr>; })}</tbody></table></div>}
       </div>
     </div>}
   </section>;

@@ -12,8 +12,7 @@ type FinanceRow = {
   contract_signed_date: string | null;
   coc_sent_date: string | null;
 };
-type SupplementRow = { claim_id: string; approved_amount: number | null };
-type AnalyticsData = { financials: FinanceRow[]; supplements: SupplementRow[] };
+type AnalyticsData = { financials: FinanceRow[] };
 
 const COLORS = { blue: "#315875", green: "#4D8A70", red: "#C45B55", orange: "#B8794B", gray: "#E8EDF1" };
 const money = (value: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value || 0);
@@ -93,7 +92,7 @@ function HorizontalBars({ values, formatter, unit = "", color = COLORS.blue, col
 export default function InsuranceCarrierAnalytics({ claims, organizationId }: { claims: Lead[]; organizationId: string }) {
   const insuranceClaims = useMemo(() => claims.filter((claim) => claim.is_insurance_claim !== false), [claims]);
   const [selectedCarrier, setSelectedCarrier] = useState("all");
-  const [data, setData] = useState<AnalyticsData>({ financials: [], supplements: [] });
+  const [data, setData] = useState<AnalyticsData>({ financials: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const claimIdsKey = useMemo(() => insuranceClaims.map((claim) => claim.id).sort().join("|"), [insuranceClaims]);
@@ -114,25 +113,20 @@ export default function InsuranceCarrierAnalytics({ claims, organizationId }: { 
       setLoading(true);
       setError("");
       if (!organizationId || claimIds.length === 0) {
-        setData({ financials: [], supplements: [] });
+        setData({ financials: [] });
         setLoading(false);
         return;
       }
-      const [financials, supplements] = await Promise.all([
-        queryAll((from, to) => supabase.from("contractor_claim_financials")
+      const financials = await queryAll((from, to) => supabase.from("contractor_claim_financials")
           .select("claim_id,rcv,approval_date,depreciation_release_date,contract_signed_date,coc_sent_date")
-          .eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
-        queryAll((from, to) => supabase.from("contractor_claim_supplements")
-          .select("claim_id,approved_amount")
-          .eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to)),
-      ]);
+          .eq("organization_id", organizationId).in("claim_id", claimIds).range(from, to));
       if (!active) return;
-      const failure = financials.error || supplements.error;
+      const failure = financials.error;
       if (failure) {
         setError("No se pudieron cargar los datos de análisis de aseguradoras.");
-        setData({ financials: [], supplements: [] });
+        setData({ financials: [] });
       } else {
-        setData({ financials: (financials.data || []) as FinanceRow[], supplements: (supplements.data || []) as SupplementRow[] });
+        setData({ financials: (financials.data || []) as FinanceRow[] });
       }
       setLoading(false);
     };
@@ -148,7 +142,6 @@ export default function InsuranceCarrierAnalytics({ claims, organizationId }: { 
   const metrics = useMemo(() => {
     const selectedIds = new Set(selectedClaims.map((claim) => claim.id));
     const selectedFinancials = data.financials.filter((row) => selectedIds.has(row.claim_id));
-    const selectedSupplements = data.supplements.filter((row) => selectedIds.has(row.claim_id));
     const claimById = new Map(selectedClaims.map((claim) => [claim.id, claim]));
     const approved = selectedClaims.filter((claim) => /aprob|finaliz|approved/i.test(claim.status || "")).length;
     const denied = selectedClaims.filter((claim) => /negad|denied/i.test(claim.status || "")).length;
@@ -163,7 +156,6 @@ export default function InsuranceCarrierAnalytics({ claims, organizationId }: { 
         { label: "En disputa", count: disputed, color: COLORS.orange },
       ],
       rcv: selectedFinancials.reduce((sum, row) => sum + Number(row.rcv || 0), 0),
-      supplements: selectedSupplements.reduce((sum, row) => sum + Number(row.approved_amount || 0), 0),
       durations: [
         { label: "Apertura a liberación de depreciación", ...average(releaseDurations) },
         { label: "Firma del contrato a aprobación", ...average(approvalDurations) },
@@ -184,8 +176,8 @@ export default function InsuranceCarrierAnalytics({ claims, organizationId }: { 
       <ChartCard title="Casos por status" subtitle="Cantidad de casos aprobados, negados y en disputa.">
         {loading ? <ChartSkeleton /> : <StatusChart values={metrics.statuses} />}
       </ChartCard>
-      <ChartCard title="Total RCV y suplementos" subtitle="Montos registrados y aprobados en los casos seleccionados.">
-        {loading ? <ChartSkeleton /> : <HorizontalBars values={[{ label: "Total RCV", value: metrics.rcv }, { label: "Suplementos aprobados", value: metrics.supplements }]} formatter={money} color={COLORS.blue} />}
+      <ChartCard title="Total RCV" subtitle="RCV de los casos seleccionados.">
+        {loading ? <ChartSkeleton /> : <HorizontalBars values={[{ label: "Total RCV", value: metrics.rcv }]} formatter={money} color={COLORS.blue} />}
       </ChartCard>
       <ChartCard title="Tiempos promedio de caso" subtitle="Días transcurridos entre las fechas registradas para cada etapa." className="xl:col-span-2">
         {loading ? <ChartSkeleton /> : <HorizontalBars values={metrics.durations} formatter={(value) => value.toLocaleString("es-CO", { maximumFractionDigits: 1 })} unit=" días" color={COLORS.green} columns />}

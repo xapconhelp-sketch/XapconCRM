@@ -1,18 +1,20 @@
+import { readSowRcv } from "../lib/claimSow";
 import Field from "./ClaimFinanceField";
-import { useEffect, useState } from "react";
+import { createSummaryWriter } from "../lib/summaryWriter.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Receipt, Wallet, Landmark, BriefcaseBusiness, ChartNoAxesCombined, AlertTriangle, Upload, Trash2 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import { queryAll } from "../lib/queryAll.js";
 import AdminCaseFinanceValues from "./AdminCaseFinanceValues";
 
 type Section = "Resumen" | "Suplementos" | "Cobros" | "Costos" | "Comisiones";
-type Supplement = { approved: number; fee: number };
+
 type PaymentStatus = "expected" | "in_transit" | "held_by_mortgage" | "received" | "deposited" | "rejected";
 type Payment = { id: string; type: string; amount: number; status: PaymentStatus; receivedDate: string; mortgage: boolean; mortgageCompany: string; receiptPath: string; receiptName: string; receipt?: File };
 type Cost = { id: string; category: string; vendor: string; invoiceNumber: string; amount: number; credit: boolean; paid: boolean; paidDate: string; invoicePath: string; invoiceName: string; invoice?: File };
 
 const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value || 0);
-const initialSupplements: Supplement[] = [];
+
 const initialPayments: Payment[] = [];
 const initialCosts: Cost[] = [];
 const blankPayment = (type = "first_check"): Payment => ({ id: crypto.randomUUID(), type, amount: 0, status: "expected", receivedDate: "", mortgage: false, mortgageCompany: "", receiptPath: "", receiptName: "" });
@@ -34,6 +36,7 @@ function SectionTitle({ title, detail, action, onSave, saving }: { title: string
 
 export default function ClaimFinancialModule({ claimId, organizationId }: { claimId: string; organizationId: string }) {
   const [section, setSection] = useState<Section>("Resumen");
+  const [hasSow, setHasSow] = useState(false);
   const [rcv, setRcv] = useState(0);
   const [acv, setAcv] = useState(0);
   const [deductible, setDeductible] = useState(0);
@@ -47,11 +50,16 @@ export default function ClaimFinancialModule({ claimId, organizationId }: { clai
   const [depreciationReleaseDate, setDepreciationReleaseDate] = useState("");
   const [contractSignedDate, setContractSignedDate] = useState("");
   const [cocSentDate, setCocSentDate] = useState("");
-  const [supplements, setSupplements] = useState(initialSupplements);
+  const [supplementFees, setSupplementFees] = useState(0);
   const [payments, setPayments] = useState(initialPayments);
   const [receiptUrls, setReceiptUrls] = useState<Record<string, string>>({});
   const [costs, setCosts] = useState(initialCosts);
   const [invoiceUrls, setInvoiceUrls] = useState<Record<string, string>>({});
+  const writeSummary = useMemo(() => createSummaryWriter(supabase, claimId, organizationId), [claimId, organizationId]);
+  const dirty = useRef(new Set<string>());
+  const writes = useRef(Promise.resolve());
+  const [summaryReady, setSummaryReady] = useState(false);
+  const [summaryStatus, setSummaryStatus] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -64,24 +72,27 @@ export default function ClaimFinancialModule({ claimId, organizationId }: { clai
   useEffect(() => {
     let current = true;
     const load = async () => {
+      setSummaryReady(false);
       setLoading(true);
       setError("");
-      const [financeResult, paymentResult, costResult, supplementResult] = await Promise.all([
+      const [sowResult, financeResult, paymentResult, costResult, supplementResult] = await Promise.all([
+        readSowRcv(claimId, organizationId),
         supabase.from("contractor_claim_financials").select("*").eq("claim_id", claimId).eq("organization_id", organizationId).maybeSingle(),
         queryAll((from, to) => supabase.from("contractor_claim_payments").select("*").eq("claim_id", claimId).eq("organization_id", organizationId).order("created_at").range(from, to)),
         queryAll((from, to) => supabase.from("contractor_claim_costs").select("*").eq("claim_id", claimId).eq("organization_id", organizationId).order("created_at").range(from, to)),
-        queryAll((from, to) => supabase.from("contractor_claim_supplements").select("approved_amount,fee_amount").eq("claim_id", claimId).eq("organization_id", organizationId).order("id").range(from, to)),
+        queryAll((from, to) => supabase.from("contractor_claim_supplements").select("fee_amount").eq("claim_id", claimId).eq("organization_id", organizationId).order("id").range(from, to)),
       ]);
       if (!current) return;
-      const loadError = financeResult.error || paymentResult.error || costResult.error || supplementResult.error;
+      const loadError = financeResult.error || paymentResult.error || costResult.error || supplementResult.error || sowResult.error;
       if (loadError) {
         setError(`No se pudieron cargar los datos financieros. ${loadError.message}`);
         setLoading(false);
         return;
       }
-      setSupplements((supplementResult.data || []).map(row => ({ approved: Number(row.approved_amount), fee: Number(row.fee_amount) })));
+      setSupplementFees((supplementResult.data || []).reduce((sum, row) => sum + Number(row.fee_amount || 0), 0));
       const finance = financeResult.data;
-      setRcv(Number(finance?.rcv || 0));
+      setHasSow(sowResult.amount !== null);
+      setRcv(sowResult.amount ?? Number(finance?.rcv || 0));
       setAcv(Number(finance?.acv || 0));
       setDeductible(Number(finance?.deductible || 0));
       setRecoverableDepreciation(Number(finance?.recoverable_depreciation || 0));
@@ -94,6 +105,7 @@ export default function ClaimFinancialModule({ claimId, organizationId }: { clai
       setDepreciationReleaseDate(finance?.depreciation_release_date || "");
       setContractSignedDate(finance?.contract_signed_date || "");
       setCocSentDate(finance?.coc_sent_date || "");
+      setSummaryReady(true);
       const loadedPayments: Payment[] = (paymentResult.data || []).map((row: any) => ({ id: row.id, type: row.payment_type, amount: Number(row.amount), status: row.status, receivedDate: row.received_date || "", mortgage: Boolean(row.mortgage_endorsement), mortgageCompany: row.mortgage_company || "", receiptPath: row.receipt_path || "", receiptName: row.receipt_name || "" }));
       setPayments(loadedPayments);
       const receiptEntries = await Promise.all(loadedPayments.filter(row => row.receiptPath).map(async row => {
@@ -116,30 +128,48 @@ export default function ClaimFinancialModule({ claimId, organizationId }: { clai
     return () => { current = false; };
   }, [claimId, organizationId]);
 
-  const approved = supplements.reduce((sum, row) => sum + row.approved, 0);
-  const contract = rcv + approved + retail;
+  const contract = rcv + retail;
   const collected = payments.filter(row => row.status === "deposited" || row.status === "received").reduce((sum, row) => sum + row.amount, 0);
   const held = payments.filter(row => row.status === "held_by_mortgage" || row.status === "in_transit").reduce((sum, row) => sum + row.amount, 0);
-  const costsTotal = costs.reduce((sum, row) => sum + (row.credit ? -row.amount : row.amount), 0) + supplements.reduce((sum, row) => sum + row.fee, 0);
+  const costsTotal = costs.reduce((sum, row) => sum + (row.credit ? -row.amount : row.amount), 0) + supplementFees;
   const gross = contract - costsTotal;
   const netSplit = gross - contract * overhead / 100;
   const commission = Math.max(0, netSplit * split / 100);
   const addPayment = () => setPayments(rows => [...rows, blankPayment("supplement")]);
   const addCost = () => setCosts(rows => [...rows, blankCost()]);
-  const saveSummary = async () => {
-    setSaving(true); setError(""); setMessage("");
-    const { data: { user } } = await supabase.auth.getUser();
-    const { error: saveError } = await supabase.from("contractor_claim_financials").upsert({
-      claim_id: claimId, organization_id: organizationId, rcv, acv, deductible,
-      recoverable_depreciation: recoverableDepreciation, non_recoverable_depreciation: nonRecoverableDepreciation,
-      op_amount: opAmount, retail_upgrades: retail, total_squares: squares,
-      approval_date: claimApprovalDate || null, construction_date: constructionDate || null,
-      depreciation_release_date: depreciationReleaseDate || null, contract_signed_date: contractSignedDate || null,
-      coc_sent_date: cocSentDate || null, updated_by: user?.id || null,
-    }, { onConflict: "claim_id" });
-    if (saveError) setError(`No se pudo guardar el resumen. ${saveError.message}`);
-    else setMessage("Resumen guardado.");
-    setSaving(false);
+  const summary: Record<string, number | string | null> = {
+    rcv, acv, deductible, recoverable_depreciation: recoverableDepreciation,
+    non_recoverable_depreciation: nonRecoverableDepreciation, op_amount: opAmount,
+    retail_upgrades: retail, total_squares: squares, approval_date: claimApprovalDate || null,
+    construction_date: constructionDate || null, depreciation_release_date: depreciationReleaseDate || null,
+    contract_signed_date: contractSignedDate || null, coc_sent_date: cocSentDate || null,
+  };
+
+  const saveSummary = () => {
+    if (!summaryReady || !dirty.current.size) return;
+    const keys = [...dirty.current];
+    dirty.current.clear();
+    setSummaryStatus("Guardando…");
+    const operation = writes.current.then(async () => {
+      try {
+        const fields = Object.fromEntries(keys.map(key => [key, summary[key]]));
+        if ("rcv" in fields) {
+          const latest = await readSowRcv(claimId, organizationId);
+          if (latest.error) throw new Error("No se pudo confirmar el SOW vigente.");
+          if (latest.amount !== null) {
+            setHasSow(true);
+            setRcv(latest.amount);
+            delete fields.rcv;
+          }
+        }
+        if (Object.keys(fields).length) await writeSummary(fields);
+        if (writes.current === operation && !dirty.current.size) setSummaryStatus("Resumen guardado.");
+      } catch (cause) {
+        keys.forEach(key => dirty.current.add(key));
+        setSummaryStatus("No se pudo guardar. " + (cause instanceof Error ? cause.message : "Intenta de nuevo."));
+      }
+    });
+    writes.current = operation;
   };
   const savePayments = async () => {
     if (payments.some(row => row.amount <= 0)) { setError("Cada pago debe tener un monto mayor que cero antes de guardarlo."); return; }
@@ -249,8 +279,30 @@ export default function ClaimFinancialModule({ claimId, organizationId }: { clai
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
     {message && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{message}</p>}
     <nav className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1" aria-label="Secciones financieras">{sections.map(({ name, icon: Icon }) => <button type="button" key={name} onClick={() => setSection(name)} aria-pressed={section === name} className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${section === name ? "bg-[#102A46] text-white" : "text-slate-600 hover:bg-slate-100"}`}><Icon className="size-4" />{name}</button>)}</nav>
-    {section === "Resumen" && <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><SectionTitle title="Datos del siniestro" detail="Valores financieros y datos del techo." onSave={saveSummary} saving={saving}/><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Field label="RCV" type="number" value={rcv} onChange={v => setRcv(+v)}/><Field label="ACV" type="number" value={acv} onChange={v => setAcv(+v)}/><Field label="Deducible" type="number" value={deductible} onChange={v => setDeductible(+v)}/><Field label="Depreciación recuperable" type="number" value={recoverableDepreciation} onChange={v=>setRecoverableDepreciation(+v)}/><Field label="Depreciación no recuperable" type="number" value={nonRecoverableDepreciation} onChange={v=>setNonRecoverableDepreciation(+v)}/><Field label="Monto de O&P" type="number" value={opAmount} onChange={v=>setOpAmount(+v)}/><Field label="Total de mejoras de bolsillo" type="number" value={retail} onChange={v => setRetail(+v)}/><Field label="Cuadrados totales (SQ)" type="number" value={squares} onChange={v => setSquares(+v)}/><Field label="Fecha de firma del contrato" type="date" value={contractSignedDate} onChange={setContractSignedDate}/><Field label="Fecha de aprobación del reclamo" type="date" value={claimApprovalDate} onChange={setClaimApprovalDate}/><Field label="Fecha de construcción" type="date" value={constructionDate} onChange={setConstructionDate}/><Field label="Fecha de envío del COC" type="date" value={cocSentDate} onChange={setCocSentDate}/><Field label="Fecha de liberación de la depreciación" type="date" value={depreciationReleaseDate} onChange={setDepreciationReleaseDate}/></div><p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">RCV por cuadrado <b>{money(squares ? rcv / squares : 0)}</b> · Costo por cuadrado <b>{money(squares ? costsTotal / squares : 0)}</b></p></div>}
-    {section === "Suplementos" && <AdminCaseFinanceValues claim={{ id: claimId, organizationId, name: "SOW recibidos" }} sowOnly />}
+    {section === "Resumen" && summaryReady && <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><SectionTitle title="Datos del siniestro" detail="Los cambios se guardan al salir de cada campo." onSave={saveSummary} saving={summaryStatus === "Guardando…"}/>
+      {summaryStatus && <p role="status" className="text-xs text-slate-600">{summaryStatus}</p>}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        onChange={event => {
+          if (event.target instanceof HTMLInputElement && event.target.name in summary) {
+            dirty.current.add(event.target.name);
+            setSummaryStatus("Cambios pendientes");
+          }
+        }}
+        onBlur={event => { if (event.target instanceof HTMLInputElement && event.target.validity.valid) void saveSummary(); }}>
+        <Field name="rcv" label="RCV" type="number" value={rcv} readOnly={hasSow} onChange={v => setRcv(+v)}/>
+        <Field name="acv" label="ACV" type="number" value={acv} onChange={v => setAcv(+v)}/>
+        <Field name="deductible" label="Deducible" type="number" value={deductible} onChange={v => setDeductible(+v)}/>
+        <Field name="recoverable_depreciation" label="Depreciación recuperable" type="number" value={recoverableDepreciation} onChange={v=>setRecoverableDepreciation(+v)}/>
+        <Field name="non_recoverable_depreciation" label="Depreciación no recuperable" type="number" value={nonRecoverableDepreciation} onChange={v=>setNonRecoverableDepreciation(+v)}/>
+        <Field name="op_amount" label="Monto de O&P" type="number" value={opAmount} onChange={v=>setOpAmount(+v)}/>
+        <Field name="retail_upgrades" label="Total de mejoras de bolsillo" type="number" value={retail} onChange={v => setRetail(+v)}/>
+        <Field name="total_squares" label="Cuadrados totales (SQ)" type="number" value={squares} onChange={v => setSquares(+v)}/>
+        <Field name="contract_signed_date" label="Fecha de firma del contrato" type="date" value={contractSignedDate} onChange={setContractSignedDate}/>
+        <Field name="approval_date" label="Fecha de aprobación del reclamo" type="date" value={claimApprovalDate} onChange={setClaimApprovalDate}/>
+        <Field name="construction_date" label="Fecha de construcción" type="date" value={constructionDate} onChange={setConstructionDate}/>
+        <Field name="coc_sent_date" label="Fecha de envío del COC" type="date" value={cocSentDate} onChange={setCocSentDate}/>
+        <Field name="depreciation_release_date" label="Fecha de liberación de la depreciación" type="date" value={depreciationReleaseDate} onChange={setDepreciationReleaseDate}/></div><p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">RCV por cuadrado <b>{money(squares ? rcv / squares : 0)}</b> · Costo por cuadrado <b>{money(squares ? costsTotal / squares : 0)}</b></p></div>}
+    {section === "Suplementos" && <AdminCaseFinanceValues claim={{ id: claimId, organizationId, name: "SOW recibidos" }} sowOnly onRcvChange={amount => { setHasSow(amount !== null); setRcv(amount ?? 0); }} />}
     {section === "Cobros" && <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
       <SectionTitle title="Cobros y retención hipotecaria" detail="Controla los pagos esperados, recibidos y retenidos." action={addPayment} onSave={savePayments} saving={saving}/>
       {payments.map((row, i) => <div key={row.id} className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-3">

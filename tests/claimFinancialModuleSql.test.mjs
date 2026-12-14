@@ -1,3 +1,4 @@
+import { createSummaryWriter } from '../src/lib/summaryWriter.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -43,6 +44,41 @@ test('contractor financial module migration creates scoped tables and accepts ap
       INSERT INTO contractor_claim_costs(claim_id, organization_id, category, amount, is_return_credit)
       VALUES ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Devolución', 45, TRUE);
     `);
+    // Exercise the same partial upserts as the contractor summary against the actual schema.
+    const client = {
+      from: table => ({
+        upsert: (row, { onConflict }) => ({
+          select: columns => ({
+            single: async () => {
+              const keys = Object.keys(row);
+              const updates = keys.filter(k => !['claim_id', 'organization_id'].includes(k));
+              const result = await db.query(
+                `INSERT INTO ${table} (${keys}) VALUES (${keys.map((_, i) => '$' + (i + 1))})
+                 ON CONFLICT (${onConflict}) DO UPDATE SET ${updates.map(k => k + '=excluded.' + k)}
+                 RETURNING to_jsonb(${table}) AS saved`, Object.values(row));
+              const saved = result.rows[0].saved;
+              return { data: Object.fromEntries(columns.split(',').map(k => [k, saved[k]])) };
+            },
+          }),
+        }),
+      }),
+    };
+    const write = createSummaryWriter(client, '20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001');
+    const values = {
+      rcv: 21821.44, non_recoverable_depreciation: 125.67, op_amount: 400.21,
+      retail_upgrades: 350.45, total_squares: 21.75, contract_signed_date: '2026-01-01',
+      approval_date: '2026-02-02', construction_date: '2026-03-03',
+      coc_sent_date: '2026-04-04', depreciation_release_date: '2026-05-05',
+    };
+    for (const [key, value] of Object.entries(values)) await write({ [key]: value });
+    const read = async () => (await db.query('SELECT to_jsonb(f) AS saved FROM contractor_claim_financials f')).rows[0].saved;
+    const saved = await read();
+    for (const [key, value] of Object.entries(values)) assert.equal(saved[key], value);
+    await write({ op_amount: 0, coc_sent_date: null });
+    assert.equal((await read()).op_amount, 0);
+    assert.equal((await read()).coc_sent_date, null);
+    assert.equal((await read()).rcv, values.rcv);
+
     const payments = await db.query('SELECT status FROM contractor_claim_payments');
     assert.equal(payments.rows[0].status, 'deposited');
     const supplements = await db.query('SELECT entry_number, approved_amount FROM contractor_claim_supplements');
