@@ -1,7 +1,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { queryAll } from '../src/lib/queryAll.js';
-import { backgroundRefresh } from '../src/lib/backgroundRefresh.js';
+import { backgroundRefresh, refreshOnReturn } from '../src/lib/backgroundRefresh.js';
+
+test('returning to a tab refreshes once per visit and stops on cleanup', () => {
+  const browser = new EventTarget();
+  const page = new EventTarget();
+  globalThis.window = browser;
+  globalThis.document = page;
+  try {
+    let calls = 0;
+    const stop = refreshOnReturn(() => { calls++; });
+    for (let visit = 1; visit <= 2; visit++) {
+      page.visibilityState = 'hidden';
+      page.dispatchEvent(new Event('visibilitychange'));
+      assert.equal(calls, visit - 1);
+      page.visibilityState = 'visible';
+      page.dispatchEvent(new Event('visibilitychange'));
+      browser.dispatchEvent(new Event('focus'));
+      assert.equal(calls, visit);
+    }
+    stop();
+    page.visibilityState = 'hidden';
+    page.dispatchEvent(new Event('visibilitychange'));
+    page.visibilityState = 'visible';
+    page.dispatchEvent(new Event('visibilitychange'));
+    browser.dispatchEvent(new Event('focus'));
+    assert.equal(calls, 2);
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
 
 test('paged queries load more than 1000 records without truncating or duplicating them', async () => {
   const rows = Array.from({ length: 1253 }, (_, id) => ({ id }));

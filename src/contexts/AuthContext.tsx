@@ -249,15 +249,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const membershipRefresh = backgroundRefresh(() => fetchProfileData(userId, true));
     const refresh = membershipRefresh.refresh;
     document.addEventListener("visibilitychange", refresh);
-    const interval = setInterval(refresh, 60000);
     let channel = supabase.channel(`my-memberships-${userId}-${activeOrganization?.id || 'all'}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'user_organizations', filter: `user_id=eq.${userId}` }, refresh);
     if (activeOrganization?.id) {
       channel = channel.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'organizations', filter: `id=eq.${activeOrganization.id}` }, refresh);
+    } else if (profile?.role === 'super_admin') {
+      channel = channel.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'organizations' }, refresh);
     }
     channel.subscribe();
-    return () => { membershipRefresh.stop(); clearInterval(interval); document.removeEventListener("visibilitychange", refresh); void supabase.removeChannel(channel); };
-  }, [session?.user.id, activeOrganization?.id]);
+    return () => { membershipRefresh.stop(); document.removeEventListener("visibilitychange", refresh); void supabase.removeChannel(channel); };
+  }, [session?.user.id, activeOrganization?.id, profile?.role]);
 
   const signOut = async () => {
     await supabase.auth.signOut();

@@ -4,12 +4,12 @@ const summaryFields = [
   'id', 'name', 'status', 'address', 'phone', 'phone2', 'email', 'email2',
   'property_type', 'sqft', 'insurance_provider', 'claim_number', 'policy_number',
   'damage_type', 'loss_date', 'insurance_phone1', 'insurance_phone2', 'insurance_email1',
-  'insurance_email2', 'notes', 'insurance_notes', 'adjuster_name', 'assigned_rep',
-  'assigned_rep_avatar', 'created_at', 'organization_id', 'is_insurance_claim', 'tasks', 'timeline',
+  'insurance_email2', 'adjuster_name', 'assigned_rep',
+  'created_at', 'organization_id', 'is_insurance_claim', 'tasks',
 ];
 
-export function leadSummarySelect(includeEstimates = false) {
-  return [...summaryFields, ...(includeEstimates ? ['estimate'] : [])].join(',');
+export function leadSummarySelect(includeEstimates = false, timeline = 'timeline') {
+  return [...summaryFields, timeline, ...(includeEstimates ? ['estimate'] : [])].join(',');
 }
 
 export function preserveCaseDocuments(previous, next, cache = new Map()) {

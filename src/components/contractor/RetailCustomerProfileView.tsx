@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, BadgeDollarSign, CalendarDays, FileText, MapPin, Pencil, Phone, Search, Trash2, UserRound } from "lucide-react";
+import { supabase } from "../../lib/supabase";
 import type { Lead } from "../../types";
 import { estimateStatusPresentation } from "../../lib/estimateStatus";
 
@@ -79,6 +80,25 @@ export default function RetailCustomerProfileView({ leads, initialFinanceLeadId,
   }, [leads, selectedLeadId]);
 
   const selectedLead = leads.find(lead => lead.id === selectedLeadId);
+  const [history, setHistory] = useState<{ id: string; organizationId: string; events?: Lead["timeline"] }>();
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const organizationId = selectedLead?.organizationId;
+  useEffect(() => {
+    if (tab !== "Bitácora" || !selectedLeadId || !organizationId) return;
+    let cancelled = false;
+    const readHistory = async () => {
+      const { data, error } = await supabase.from("leads").select("timeline")
+        .eq("id", selectedLeadId).eq("organization_id", organizationId).maybeSingle();
+      if (!cancelled) setHistory({
+        id: selectedLeadId, organizationId,
+        events: error || !data ? undefined : (data.timeline || []) as Lead["timeline"],
+      });
+    };
+    void readHistory();
+    return () => { cancelled = true; };
+  }, [tab, selectedLeadId, organizationId, historyRevision, selectedLead?.timeline]);
+  const selectedHistory = history?.id === selectedLeadId && history.organizationId === organizationId ? history : undefined;
+
   const estimate = selectedLead?.estimate;
   const status = estimateStatusPresentation(estimate?.status);
   const goBackToList = () => {
@@ -176,8 +196,11 @@ export default function RetailCustomerProfileView({ leads, initialFinanceLeadId,
               </section>
             </div>
           </div> : tab === "Bitácora" ? <div className="space-y-4" role="tabpanel" aria-label="Bitácora">
-            <RetailNoteForm key={selectedLead.id} leadId={selectedLead.id} onAddNote={onAddNote} />
-            {selectedLead.timeline?.length ? <ol className="claim-timeline space-y-3">{selectedLead.timeline.map(event => <li key={event.id} className="claim-timeline-entry flex gap-3 rounded-xl border p-4"><span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-slate-50 text-[#315875]"><FileText className="size-4"/></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-semibold text-slate-800">{event.title || event.author || "Actividad"}</h4><time className="text-xs text-slate-500">{timelineDateTimeLabel(event, selectedLead)}</time></div>{event.author && <p className="mt-1 text-xs text-slate-500">{event.author}</p>}<p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{event.content}</p></div></li>)}</ol> : <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-12 text-center"><CalendarDays className="mx-auto size-6 text-slate-400"/><p className="mt-3 text-sm font-semibold text-slate-700">No hay actividad registrada</p><p className="mt-1 text-xs text-slate-500">La bitácora de este cliente está vacía.</p></div>}
+            <RetailNoteForm key={selectedLead.id} leadId={selectedLead.id} onAddNote={async (id, content) => {
+              await onAddNote(id, content);
+              setHistoryRevision(revision => revision + 1);
+            }} />
+            {!selectedHistory ? <p role="status">Cargando bitácora…</p> : !selectedHistory.events ? <p role="alert">No se pudo cargar la bitácora. <button type="button" onClick={() => setHistoryRevision(revision => revision + 1)}>Reintentar</button></p> : selectedHistory.events.length ? <ol className="claim-timeline space-y-3">{selectedHistory.events.map(event => <li key={event.id} className="claim-timeline-entry flex gap-3 rounded-xl border p-4"><span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-slate-50 text-[#315875]"><FileText className="size-4"/></span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-semibold text-slate-800">{event.title || event.author || "Actividad"}</h4><time className="text-xs text-slate-500">{timelineDateTimeLabel(event, selectedLead)}</time></div>{event.author && <p className="mt-1 text-xs text-slate-500">{event.author}</p>}<p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{event.content}</p></div></li>)}</ol> : <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-12 text-center"><CalendarDays className="mx-auto size-6 text-slate-400"/><p className="mt-3 text-sm font-semibold text-slate-700">No hay actividad registrada</p><p className="mt-1 text-xs text-slate-500">La bitácora de este cliente está vacía.</p></div>}
           </div> : <div className="space-y-4" role="tabpanel" aria-label="Finanzas">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div><h3 className="text-base font-bold text-[#102A46]">Finanzas del estimado</h3><p className="mt-1 text-xs text-slate-500">Valores del estimado Retail de este cliente.</p></div>

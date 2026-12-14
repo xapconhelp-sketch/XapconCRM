@@ -555,6 +555,7 @@ function InsuranceCallsPanel({
 
 interface LeadsViewProps {
   leads: Lead[];
+  caseNotes?: Pick<Lead, "notes" | "insuranceNotes" | "timeline"> | null;
   documentsLoading?: boolean;
   documentsError?: string;
   selectedLeadId: string;
@@ -590,6 +591,7 @@ interface LeadsViewProps {
 export default function LeadsView({
   leads,
   selectedLeadId,
+  caseNotes,
   documentsLoading = false,
   documentsError = "",
   onSelectLead,
@@ -722,7 +724,7 @@ export default function LeadsView({
   };
 
   const handleStartEdit = () => {
-    if (!selectedLead) return;
+    if (!selectedLead || caseNotes === null) return;
     setEditInsuranceProvider(selectedLead.insuranceProvider || "");
     setEditClaimNumber(selectedLead.claimNumber || "");
     setEditPolicyNumber(selectedLead.policyNumber || "");
@@ -781,7 +783,8 @@ export default function LeadsView({
   const [homeownerNotes, setHomeownerNotes] = useState("");
   const [insuranceNotes, setInsuranceNotes] = useState("");
 
-  const selectedLead = selectedLeadId ? (leads.find((l) => l.id === selectedLeadId) || leads[0]) : null;
+  const selectedSummary = selectedLeadId ? leads.find(lead => lead.id === selectedLeadId) : undefined;
+  const selectedLead = selectedSummary && caseNotes ? { ...selectedSummary, ...caseNotes } : selectedSummary;
 
   // Filter allowed team members for assignments and mentions
   const allowedTeamMembers = eligibleCaseMembers(teamMembers, selectedLead?.organizationId || activeOrganizationId);
@@ -1680,6 +1683,8 @@ export default function LeadsView({
                 <button
                   type="button"
                   onClick={handleStartEdit}
+                  disabled={caseNotes === null}
+                  title={caseNotes === null ? (documentsError || "Cargando notas del caso…") : undefined}
                   className="text-[#664A14] hover:text-[#664A14] text-[10px] font-bold transition-colors cursor-pointer"
                 >
                   Editar
@@ -2247,7 +2252,9 @@ export default function LeadsView({
 
                   {/* Chronological Timeline feed */}
                   <div className={`space-y-4 max-h-[380px] overflow-y-auto pr-1 ${isAdminInsuranceView ? "admin-insurance-timeline-feed" : ""}`}>
-                    {selectedLead.timeline.length === 0 ? (
+                    {caseNotes === null ? (
+                      <p role={documentsError ? "alert" : "status"}>{documentsError || "Cargando historial del caso…"}</p>
+                    ) : selectedLead.timeline.length === 0 ? (
                       <p className="text-xs text-[#566A7E] text-center py-6 font-medium">No hay eventos ni notas registradas.</p>
                     ) : (
                       selectedLead.timeline.map((ev) => (

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { AlertTriangle, Bell, Check, Clock3, House, Phone, PhoneCall } from 'lucide-react';
 import { notificationService } from '../services/notificationService';
 import { supabase } from '../lib/supabase';
-import { backgroundRefresh } from '../lib/backgroundRefresh.js';
+import { backgroundRefresh, refreshOnReturn } from '../lib/backgroundRefresh.js';
 import { Notification } from '../types/notifications';
 import { Lead } from '../types';
 
@@ -137,18 +137,15 @@ export function NotificationBell({
     refreshNotificationsRef.current = fetchNotifications;
     setNotifications([]); setUnreadCount(0);
     void fetchNotifications();
-    const interval = setInterval(fetchNotifications, 30000);
-    window.addEventListener('focus', fetchNotifications);
-    document.addEventListener('visibilitychange', fetchNotifications);
+    const stopReturnRefresh = refreshOnReturn(fetchNotifications);
     window.addEventListener('xapcon-notifications-changed', fetchNotifications);
     const channel = supabase.channel(`notifications-${userId}-${organizationId || 'personal'}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, fetchNotifications)
       .subscribe();
     return () => {
-      cancelled = true; notificationRefresh.stop(); clearInterval(interval);
+      cancelled = true; notificationRefresh.stop();
       refreshNotificationsRef.current = () => {};
-      document.removeEventListener("visibilitychange", fetchNotifications);
-      window.removeEventListener('focus', fetchNotifications);
+      stopReturnRefresh();
       window.removeEventListener('xapcon-notifications-changed', fetchNotifications);
       void supabase.removeChannel(channel);
     };

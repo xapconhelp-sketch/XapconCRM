@@ -7,7 +7,7 @@ import { queryAll } from "./lib/queryAll.js";
 import { publicEstimate } from "./lib/estimatePrivacy.js";
 import { leadSummarySelect, preserveCaseDocuments } from "./lib/leadQueries.js";
 import { caseFileService } from "./services/caseFileService";
-import { backgroundRefresh } from "./lib/backgroundRefresh.js";
+import { backgroundRefresh, refreshOnReturn } from "./lib/backgroundRefresh.js";
 import { adjacentClaimStage } from "./lib/claimPipeline";
 
 import Sidebar from "./components/Sidebar";
@@ -161,7 +161,13 @@ export default function App() {
     parseAppRoute(window.location.pathname).view || ViewType.DASHBOARD
   );
   const [routeSearch, setRouteSearch] = useState(() => window.location.search);
-  dataContext.current = `${session?.user.id || ""}:${activeOrganization?.id || ""}:${userRole}:${currentView}`;
+  const includeEstimates = currentView === ViewType.CLAIMS || currentView === ViewType.RETAIL_CUSTOMER_PROFILE;
+  const timelineProjection = currentView === ViewType.CONTRACTOR_CASE_REPORTS ? "timeline:lead_timeline_report"
+    : "timeline:lead_timeline_summary";
+  const teamContext = useRef("");
+  teamContext.current = `${session?.user.id || ""}:${profile?.id || ""}:${activeOrganization?.id || ""}:${userRole}:${Boolean(accountError)}`;
+  // Dashboard and insurance cases share the same projection and access scope.
+  dataContext.current = `${teamContext.current}:${includeEstimates ? "estimates" : "summary"}:${timelineProjection}`;
   const navigateToView = (requestedView: ViewType, organizationId: string | null | undefined = activeOrganization?.id, query?: URLSearchParams) => {
     const nextView = normalizeViewForRole(requestedView, userRole);
     const nextPath = buildAppPath(nextView, userRole, organizationId);
@@ -299,15 +305,17 @@ export default function App() {
     });
     const refreshDirectory = directoryRefresh.refresh;
     void refreshDirectory();
-    const interval = window.setInterval(() => void refreshDirectory(), 30000);
-    window.addEventListener("focus", refreshDirectory);
-    document.addEventListener("visibilitychange", refreshDirectory);
+    const interval = window.setInterval(() => void refreshDirectory(), 5 * 60_000);
+    const stopReturnRefresh = refreshOnReturn(refreshDirectory);
+    const channel = supabase.channel("insurance-directory-refresh")
+      .on("postgres_changes", { event: "*", schema: "public", table: "insurance_directory" }, refreshDirectory)
+      .subscribe();
     return () => {
       cancelled = true;
       directoryRefresh.stop();
-      document.removeEventListener("visibilitychange", refreshDirectory);
+      stopReturnRefresh();
       window.clearInterval(interval);
-      window.removeEventListener("focus", refreshDirectory);
+      void supabase.removeChannel(channel);
     };
   }, [session?.user.id]);
 
@@ -330,11 +338,12 @@ export default function App() {
     if (!session?.user.id) return;
     const cleanup = backgroundRefresh(() => caseFileService.flushCleanup());
     void cleanup.refresh();
-    const timer = setInterval(() => void cleanup.refresh(), 60_000);
+    const timer = setInterval(() => void cleanup.refresh(), 5 * 60_000);
     document.addEventListener("visibilitychange", cleanup.refresh);
     return () => { cleanup.stop(); clearInterval(timer); document.removeEventListener("visibilitychange", cleanup.refresh); };
   }, [session?.user.id]);
   useEffect(() => {
+    setLeadDataContext("");
     setLeads([]); setInsuranceClaims([]); setTeamMembers([]); caseDocumentCache.current.clear();
   }, [session?.user.id, activeOrganization?.id, userRole]);
 
@@ -345,29 +354,33 @@ export default function App() {
     const readRevision = stageRevision.current;
     const retailReadVersion = retailWriteVersion.current;
 
-    let query = supabase
-      .from('leads')
-      .select(leadSummarySelect(currentView === ViewType.CLAIMS || currentView === ViewType.RETAIL_CUSTOMER_PROFILE))
-      .order('created_at', { ascending: false }).order('id');
+    const buildLeadQuery = (projection: string) => {
+      let query = supabase
+        .from('leads')
+        .select(leadSummarySelect(includeEstimates, projection))
+        .order('created_at', { ascending: false }).order('id');
 
-    if (userRole === 'contractor') {
-      if (activeOrganization) {
-        query = query.eq('organization_id', activeOrganization.id);
-      } else {
-        setLeads([]);
-        setInsuranceClaims([]);
-        return;
+      if (activeOrganization && (userRole === "contractor" || selectedCompanyFilter !== "Todas")) {
+        query = query.eq("organization_id", activeOrganization.id);
       }
-    } else {
-      if (selectedCompanyFilter !== 'Todas') {
-        const selectedOrg = activeOrganization;
-        if (selectedOrg) {
-          query = query.eq('organization_id', selectedOrg.id);
-        }
-      }
+
+      return query;
+    };
+    if (userRole === "contractor" && !activeOrganization) {
+      setLeads([]);
+      setInsuranceClaims([]);
+      return;
     }
-
-    const { data, error } = await queryAll((from, to) => query.range(from, to));
+    const readProjection = (projection: string) => {
+      const query = buildLeadQuery(projection);
+      return queryAll((from, to) => query.range(from, to));
+    };
+    let result = await readProjection(timelineProjection);
+    if (context !== dataContext.current) return;
+    if (result.error && ["42703", "PGRST204"].includes(result.error.code)) {
+      result = await readProjection("timeline");
+    }
+    const { data, error } = result;
     if (context !== dataContext.current) return;
     if (error) {
       console.error("Error al obtener leads:", error.message);
@@ -377,7 +390,7 @@ export default function App() {
 
     if (data) {
       const privateEstimates = new Map<string, Record<string, unknown>>();
-      if (userRole === "admin") {
+      if (userRole === "admin" && includeEstimates) {
         const result = await queryAll((from, to) => {
           let privateQuery = supabase.from("admin_estimate_private").select("lead_id,private_fields,leads!inner(organization_id)").order("lead_id");
           if (activeOrganization) privateQuery = privateQuery.eq("leads.organization_id", activeOrganization.id);
@@ -475,11 +488,9 @@ export default function App() {
           insurancePhone2: item.insurance_phone2 || "",
           insuranceEmail1: item.insurance_email1 || "",
           insuranceEmail2: item.insurance_email2 || "",
-          notes: item.notes || "",
-          insuranceNotes: item.insurance_notes || "",
           adjusterName: item.adjuster_name || "Por asignar",
           assignedRep: item.assigned_rep || "Por asignar",
-          assignedRepAvatar: item.assigned_rep_avatar || "https://lh3.googleusercontent.com/aida-public/AB6AXuCOMn-jxxsxze-KxE7RjITjibnMpECd9pRZt1yZyyDI5eazYLGRCAFWs9B1gPugfJKxBDA-yro9u2C0jFV-hNcuCsA2C5HKO4x0IDFsMjuyEEdVA779oxdqiVl1wcSGhBwJAFEY6SMnvjhwRmD-MgiRxcXe5-EEND8x0mJLrnlHXmvXrCH8fuMGbKw-yA8vlL8HA10YP-v5XdlZ1J1tU5QaON6ngK6M9bPDxJzwpKF5OBqDCEKUTYULl2f224zGtFpozg6XEPqYAUC",
+          assignedRepAvatar: "",
           createdAt: new Date(item.created_at).toLocaleDateString(),
           created_at: item.created_at,
           timeline: item.timeline || [],
@@ -744,7 +755,7 @@ export default function App() {
 
   const fetchTeamMembers = async () => {
     if (!session || !profile) return;
-    const context = dataContext.current;
+    const context = teamContext.current;
 
     // Fetch all profiles from Supabase, including their organization details
     const { data, error } = await queryAll((from, to) => supabase
@@ -839,7 +850,7 @@ export default function App() {
         };
       });
 
-        if (context !== dataContext.current) return;
+        if (context !== teamContext.current) return;
         // Contractor role sees only members of their own company/org PLUS admins
         if (userRole === "contractor") {
           const filtered = mappedMembers.filter(m =>
@@ -860,31 +871,57 @@ export default function App() {
 
   useEffect(() => {
     if (!session || !profile || accountError) return;
-    const leadRefresh = backgroundRefresh(fetchLeads);
     const teamRefresh = backgroundRefresh(fetchTeamMembers);
-    const refresh = () => { void leadRefresh.refresh(); void teamRefresh.refresh(); };
-    refresh();
-    const interval = setInterval(refresh, 30000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
+    const refreshTeam = () => { void teamRefresh.refresh(); };
+    refreshTeam();
+    const stopReturnRefresh = refreshOnReturn(refreshTeam);
     const channel = supabase.channel(`company-members-${session.user.id}-${activeOrganization?.id || 'all'}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => void teamRefresh.refresh())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_organizations' }, () => void teamRefresh.refresh())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'leads' }, () => void leadRefresh.refresh()).subscribe();
-    return () => { leadRefresh.stop(); teamRefresh.stop(); clearInterval(interval); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); void supabase.removeChannel(channel); };
-  }, [session?.user.id, profile?.id, activeOrganization?.id, userRole, accountError, currentView]);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, refreshTeam)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_organizations' }, refreshTeam)
+      .subscribe();
+    return () => {
+      teamRefresh.stop();
+      stopReturnRefresh();
+      void supabase.removeChannel(channel);
+    };
+  }, [session?.user.id, profile?.id, activeOrganization?.id, userRole, accountError]);
+
+  useEffect(() => {
+    if (!session || !profile || accountError) return;
+    const leadRefresh = backgroundRefresh(fetchLeads);
+    const refreshLeads = () => { void leadRefresh.refresh(); };
+    refreshLeads();
+    const stopReturnRefresh = refreshOnReturn(refreshLeads);
+    const channel = userRole === "contractor" && !activeOrganization
+      ? null
+      : supabase.channel(`company-leads-${session.user.id}-${activeOrganization?.id || 'all'}`)
+          .on('postgres_changes', {
+            event: '*',
+            schema: 'public',
+            table: 'leads',
+            ...(activeOrganization?.id ? { filter: `organization_id=eq.${activeOrganization.id}` } : {}),
+          }, refreshLeads)
+          .subscribe();
+    return () => {
+      leadRefresh.stop();
+      stopReturnRefresh();
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [session?.user.id, profile?.id, activeOrganization?.id, userRole, accountError, includeEstimates, timelineProjection]);
 
   const [caseDocumentsLoading, setCaseDocumentsLoading] = useState(false);
   const [caseDocumentsError, setCaseDocumentsError] = useState("");
+  const [caseNotes, setCaseNotes] = useState<{ context: string; id: string; notes: string; insuranceNotes: string; timeline: TimelineEvent[] } | null>(null);
   const documentRevisions = useRef(new Map<string, number>());
   useEffect(() => {
     if (!session || currentView !== ViewType.INSURANCE_CLAIM || !selectedInsuranceClaimId || accountError) return;
     let cancelled = false;
     const context = dataContext.current;
+    setCaseNotes(null);
     setCaseDocumentsLoading(true); setCaseDocumentsError("");
     const refresher = backgroundRefresh(async () => {
       const revision = documentRevisions.current.get(selectedInsuranceClaimId) || 0;
-      let query = supabase.from("leads").select("documents").eq("id", selectedInsuranceClaimId);
+      let query = supabase.from("leads").select("documents,notes,insurance_notes,timeline").eq("id", selectedInsuranceClaimId);
       if (userRole === "contractor") {
         if (!activeOrganization) { if (!cancelled) setCaseDocumentsLoading(false); return; }
         query = query.eq("organization_id", activeOrganization.id);
@@ -896,15 +933,15 @@ export default function App() {
       if (error) { setCaseDocumentsError("No se pudieron cargar los documentos del caso. Se reintentará automáticamente."); return; }
       setCaseDocumentsError("");
       if (!data) return;
+      setCaseNotes({ context, id: selectedInsuranceClaimId, notes: data.notes || "", insuranceNotes: data.insurance_notes || "", timeline: (data.timeline || []) as TimelineEvent[] });
       caseDocumentCache.current.set(selectedInsuranceClaimId, data.documents || []);
       setInsuranceClaims(prev => prev.map(claim => claim.id === selectedInsuranceClaimId ? { ...claim, documents: data.documents || [] } : claim));
     });
     void refresher.refresh();
-    const interval = setInterval(() => void refresher.refresh(), 30_000);
-    document.addEventListener("visibilitychange", refresher.refresh);
+    const stopReturnRefresh = refreshOnReturn(refresher.refresh);
     const channel = supabase.channel(`case-documents-${session.user.id}-${selectedInsuranceClaimId}`)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "leads", filter: `id=eq.${selectedInsuranceClaimId}` }, refresher.refresh).subscribe();
-    return () => { cancelled = true; refresher.stop(); clearInterval(interval); document.removeEventListener("visibilitychange", refresher.refresh); void supabase.removeChannel(channel); };
+    return () => { cancelled = true; refresher.stop(); stopReturnRefresh(); void supabase.removeChannel(channel); };
   }, [session?.user.id, activeOrganization?.id, userRole, currentView, selectedInsuranceClaimId, accountError]);
 
   // Filtered lists (fallback logic for local rendering)
@@ -1154,6 +1191,8 @@ export default function App() {
     const { data, error } = await supabase.rpc('delete_xapcon_timeline_event', { p_lead_id: leadId, p_event_id: eventId });
     if (error) { alert(`No se pudo eliminar la nota: ${error.message}`); return; }
     const timeline = data as TimelineEvent[];
+    documentRevisions.current.set(leadId, (documentRevisions.current.get(leadId) || 0) + 1);
+    setCaseNotes(prev => prev?.id === leadId && prev.context === dataContext.current ? { ...prev, timeline } : prev);
     setLeads(prev => prev.map(l => l.id === leadId ? { ...l, timeline } : l));
     setInsuranceClaims(prev => prev.map(l => l.id === leadId ? { ...l, timeline } : l));
   };
@@ -1248,6 +1287,8 @@ export default function App() {
       throw new Error(error.message);
     }
     const timeline = data as TimelineEvent[];
+    documentRevisions.current.set(claimId, (documentRevisions.current.get(claimId) || 0) + 1);
+    setCaseNotes(prev => prev?.id === claimId && prev.context === dataContext.current ? { ...prev, timeline } : prev);
     setInsuranceClaims(prev => prev.map(l => l.id === claimId ? { ...l, timeline } : l));
     setLeads(prev => prev.map(l => l.id === claimId ? { ...l, timeline } : l));
     window.dispatchEvent(new Event('xapcon-notifications-changed'));
@@ -1494,6 +1535,7 @@ export default function App() {
   const handleUpdateLead = async (leadId: string, updatedFields: Partial<Lead>) => {
     if (!session) return;
 
+    const context = dataContext.current;
     const updatePayload: any = {};
     if (updatedFields.name !== undefined) updatePayload.name = updatedFields.name;
     if (updatedFields.address !== undefined) updatePayload.address = updatedFields.address;
@@ -1533,6 +1575,12 @@ export default function App() {
           ? "Supabase no permite actualizar insurance_notes. Vuelve a ejecutar schema_insurance_claim_notes.sql en tu proyecto de Supabase y vuelve a guardar."
           : "Error al guardar cambios: " + error.message);
     } else {
+      if (context !== dataContext.current) return;
+      if (updatedFields.insuranceNotes !== undefined) {
+        const insuranceNotes = updatedFields.insuranceNotes;
+        documentRevisions.current.set(leadId, (documentRevisions.current.get(leadId) || 0) + 1);
+        setCaseNotes(prev => prev?.context === context && prev.id === leadId ? { ...prev, insuranceNotes } : prev);
+      }
       // Optimistic local update instead of full refetch (avoids race conditions)
       setLeads(prev => prev.map(l => l.id === leadId ? { ...l, ...updatedFields } : l));
       setInsuranceClaims(prev => prev.map(l => l.id === leadId ? { ...l, ...updatedFields } : l));
@@ -1586,6 +1634,9 @@ export default function App() {
         });
         if (timelineError) console.error("Error registrando el cambio de etapa:", timelineError.message);
         else if (sameSession()) {
+          documentRevisions.current.set(projectId, (documentRevisions.current.get(projectId) || 0) + 1);
+          setCaseNotes(prev => prev?.id === projectId && prev.context === dataContext.current
+            ? { ...prev, timeline: timeline as TimelineEvent[] } : prev);
           setInsuranceClaims(prev => prev.map(c => c.id === projectId ? { ...c, timeline: timeline as TimelineEvent[] } : c));
           setLeads(prev => prev.map(c => c.id === projectId ? { ...c, timeline: timeline as TimelineEvent[] } : c));
         }
@@ -2074,6 +2125,7 @@ export default function App() {
             <ErrorBoundary>
               <LeadsView
                 leads={filteredInsuranceClaims}
+                caseNotes={caseNotes?.context === dataContext.current && caseNotes.id === activeInsuranceClaimId ? caseNotes : null}
                 documentsLoading={caseDocumentsLoading}
                 documentsError={caseDocumentsError}
                 selectedLeadId={activeInsuranceClaimId}
@@ -2169,7 +2221,10 @@ export default function App() {
             <ValuesInsuranceView claims={filteredInsuranceClaims} activeOrganizationId={activeOrganization?.id} />
           )}
 
-          {currentView === ViewType.CONTRACTOR_CASE_REPORTS && userRole === "admin" && (
+          {currentView === ViewType.CONTRACTOR_CASE_REPORTS && userRole === "admin" && leadDataContext !== dataContext.current && (
+            <p role="status" className="p-6 text-sm text-slate-500">{leadLoadError || "Cargando informes…"}</p>
+          )}
+          {currentView === ViewType.CONTRACTOR_CASE_REPORTS && userRole === "admin" && leadDataContext === dataContext.current && (
             <ContractorCaseReportsView claims={filteredInsuranceClaims} organizations={organizations} activeOrganizationId={activeOrganization?.id} />
           )}
 
